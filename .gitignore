@@ -1,0 +1,8 @@
+data/interim/
+data/processed/
+runs/
+weights/
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
