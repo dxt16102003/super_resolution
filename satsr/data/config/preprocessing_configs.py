@@ -36,7 +36,8 @@ FLAG_RULE_MIN_GAP = 0.10
 FLAG_RULE_MIN_SCENES = 3
 FLAG_RULE_CODES = (0, 2, 4)     # mask codes whose patch fractions are recorded with the decision
 
-# Radiometry: per-scene, per-band robust line HR_down = a * LR + b on usable pixels (Theil-Sen).
-FIT_POINTS = 400_000
+# Radiometry: per-scene, per-band robust line HR_down = a * LR + b on usable pixels (Theil-Sen). The sample takes
+# the same number of water and non-water pixels (scene region map; ships count as non-water), at most this many each.
+FIT_SAMPLES_PER_CLASS = 200_000
 FIT_PAIRS = 200_000
 FIT_TRIM = (5, 95)

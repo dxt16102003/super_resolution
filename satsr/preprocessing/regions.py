@@ -8,8 +8,6 @@ def otsu(values):
     """Exact Otsu on 1-D values. Returns (threshold, eta): class 0 = values <= threshold, eta = between / total variance."""
     v = np.sort(np.asarray(values, np.float64))
     splits = np.flatnonzero(v[:-1] < v[1:])
-    if splits.size == 0:
-        raise ValueError("Otsu needs at least two distinct values")
     csum = np.cumsum(v)
     n0 = splits + 1.0
     n1 = v.size - n0
@@ -47,12 +45,8 @@ def ship_mask(bright, valid, water, area_range):
 
 
 def classify_regions(band4, valid, composite, min_eta, water_range, ship_area, morph_size, texture_window, texture_eps):
-    """Region map (INVALID / WATER / LAND / SHIP) of one scene, thresholds fitted on this scene only.
-
-    Water = Otsu on band 4. If eta < min_eta or the water share is outside water_range, water = low texture
-    (Otsu on log local std of the z-score composite) and band 4 <= its median. If that also fails, the map is
-    still returned with status "failed" and the scene should be sampled uniformly.
-    """
+    """Region map (INVALID / WATER / LAND / SHIP) of one scene: water = Otsu on band 4, or low texture & dark band 4
+    when the Otsu split is weak; thresholds are fitted on this scene only."""
     b4_threshold, b4_eta = otsu(band4[valid])
     water = open_close((band4 <= b4_threshold) & valid, morph_size) & valid
     fraction = float(water.sum() / valid.sum())

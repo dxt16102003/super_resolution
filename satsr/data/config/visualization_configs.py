@@ -1,7 +1,10 @@
-"""Colours of the review images (region overlay and patch flag map)."""
-import numpy as np
+"""Settings of the comparison crops: HR windows of the val scene on a fixed grid, chosen by declared rules."""
+from satsr.data.config.general_configs import PROJECT_ROOT
 
-WATER_TINT = np.array([0.1, 0.3, 1.0])
-SHIP_COLOR = np.array([1.0, 0.0, 0.0])
-FLAG_COLORS = {"psr_low": (90, 90, 90), "agree": (60, 170, 60), "drop": (220, 30, 30)}
-FLAG_MAP_CELL_PX = 4            # each patch cell is drawn as a 4 x 4 block
+SAMPLES_DIR = PROJECT_ROOT / "super_resolution" / "outputs" / "samples"
+CROP_HR = 256                   # 128 m, about 43 x 43 LR px
+CROP_MIN_USABLE = 0.99          # "unchanged" window: share of mask code 0 & HR valid pixels
+CROP_MIN_CLASS = 0.9            # land or water window: share of its region class
+STRETCH_PERCENTILES = (2, 98)   # per band, on the four panels of a row together, applied to all four
+PANEL_GAP_PX = 8
+RGB_BANDS = (3, 2, 1)           # user-declared band order, band names unconfirmed

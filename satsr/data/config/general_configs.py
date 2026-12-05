@@ -24,18 +24,15 @@ HR_SUFFIX = "_skysat.tif"
 
 # Short names (acquisition MMDD) of the scenes that have an HR image, in date order; also the fold order.
 PAIRED_SCENES = ("0330", "0727", "0802", "1002")
-LR_ONLY_SCENES = 1              # the test scene: LR only, never used for any statistic
 
 BANDS = 4
 SCALE = 6
 HR_PIXEL_SIZE = 0.5
-GRID_TOLERANCE = 1e-6           # metres, for comparing LR / HR / mask grids
 
-# Approved change/cloud mask on the LR grid, produced outside this repo by make_masks.py v2.1.
+# Approved change/cloud mask on the LR grid (scripts/masks/make_masks.py).
 # Codes: 0 usable, 1 nodata, 2 change, 3 cloud in one image only, 4 buffer ring around changes.
 MASK_SUFFIX = "_mask.tif"
 MASK_SOURCE_TAG = "make_masks.py v2.1"
-MASK_CODES = (0, 1, 2, 3, 4)
 MASK_USABLE = 0
 MASK_NODATA = 1
 
@@ -52,4 +49,3 @@ DATASET_FLOW_STEPS = (
     "scripts.build_folds",
     "scripts.build_val_tiles",
 )
-COMPARE_REL_TOL = 1e-9          # scripts/compare_outputs.py: numbers this close count as equal

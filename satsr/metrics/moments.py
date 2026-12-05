@@ -1,3 +1,4 @@
+"""Per-band centred moments of two images on a mask, their exact merge, and the PSNR derived from them."""
 import numpy as np
 
 # Last axis of a moment array: n, mean_x, mean_y, Cxx, Cyy, Cxy (centred sums, float64).

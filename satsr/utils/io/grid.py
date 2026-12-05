@@ -16,9 +16,8 @@ def hr_offset(lr_index, lr_pixel, hr_pixel):
 
 
 def lr_index_for_hr(start, count, hr_pixel, lr_pixel, lr_size):
-    """LR row (or col) containing the centre of each HR row start..start+count-1, by map coordinates.
-    The LR pixel is not exactly 6 HR pixels, so i // 6 would drift. Returns (index clipped to the LR raster,
-    inside flag)."""
+    """LR index containing the centre of each HR row (or col), by map coordinates (the LR pixel is not exactly
+    6 HR pixels). Returns (index clipped to the LR raster, inside flag)."""
     centres = (np.arange(start, start + count) + 0.5) * hr_pixel
     index = np.floor(centres / lr_pixel).astype(np.int64)
     inside = (index >= 0) & (index < lr_size)

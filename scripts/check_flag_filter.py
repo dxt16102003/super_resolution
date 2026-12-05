@@ -1,9 +1,5 @@
-"""Decide whether the registration flags are used to drop patches, from the existing shifts tables and masks.
-
-On land/mixed patches, compare the median usable (code 0) fraction of flagged vs not-flagged patches. If the
-flagged ones are lower by >= FLAG_RULE_MIN_GAP in at least FLAG_RULE_MIN_SCENES scenes, the flags mostly follow
-masked change rather than misregistration and are not used; otherwise flagged patches are dropped in every
-scene. Writes flag_filter_decision.json, read by extract_patches."""
+"""Decide whether registration flags drop patches: if on land/mixed patches the flagged ones have a much lower
+usable (code 0) fraction in enough scenes, flags follow masked change and are not used. Writes the decision JSON."""
 import pandas as pd
 
 from satsr.data.config.data_configs import PATCH_LR, REGION_LAND_PATCH, REGION_WATER_PATCH

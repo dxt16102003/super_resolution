@@ -1,6 +1,5 @@
-"""Leave-one-scene-out folds (F<val scene>) plus ALL (the 4 pairs, for the final model). Per fold, from the
-training scenes only: per-band scale s_b = 99.5th percentile and mean mu_b = mean(LR / s_b) of usable LR pixels,
-and the training patch manifest with class-balanced sampling weights. The test scene is in no manifest."""
+"""Leave-one-scene-out folds (F<val>) plus ALL: per fold, s_b and mu_b from usable LR pixels of the training scenes
+only, and the training patch manifest with class-balanced sampling weights."""
 import numpy as np
 import pandas as pd
 

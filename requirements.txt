@@ -5,3 +5,4 @@ pandas>=1.5
 pyarrow
 pytest
 torch
+timm

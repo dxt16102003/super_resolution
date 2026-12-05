@@ -1,56 +1,36 @@
-"""Bicubic baseline on the val scene of every fold, with g = identity and g = pooled radiometry of the training
-scenes. The SR is written to a native GeoTIFF and every metric is computed from that file.
-
-Metrics are accumulated over LR-aligned blocks on mask code 0 & HR valid & SR valid, with HR read at +D (the val
-scene's integer global shift), 0 and -D. Pass 1: moments (PSNR, PSNR-bc, ERGAS), cPSNR, SAM, floor ratios.
-Pass 2: SSIM of the SR after the per-band bias correction fitted in pass 1. Block moments are saved for the
-bootstrap comparison with a trained model. Usage, from the super_resolution folder:
-    python evaluate.py [--folds F0330 F0727 ...] [--run-id NAME]
-"""
+"""Metrics of bicubic (all folds) or of a trained network (--weights, its own fold) on the val scene, from the written
+SR GeoTIFF, with g = identity and pooled; --reference adds the "SR beats bicubic" bootstrap test (see README)."""
 import argparse
-import csv
 import json
 from functools import partial
+from pathlib import Path
 
 import numpy as np
+import torch
 
-from satsr.data.config.evaluation_configs import (BOOT_MIN_FRACTION, CPSNR_MAX_SHIFT, CPSNR_WARNING, ERGAS_RATIO,
-                                                  EVAL_BLOCK_LR, EVAL_HALO_HR, EVAL_RUNS_DIR, HR_HIST_BINS,
-                                                  INFER_OVERLAP_LR, INFER_TILE_LR, METRICS_CSV_FIELDS, R_PERCENTILE,
-                                                  SCENE_NOTES, SHIFT_KEYS, SHIFT_SIGN, SSIM_RADIUS)
+from satsr.archs.swinir_arch import load_trained_weights
+from satsr.data.config.evaluation_configs import (BOOT_ITERATIONS, BOOT_MIN_FRACTION, C_SR_MIN_DELTA, CPSNR_MAX_SHIFT,
+                                                  CPSNR_WARNING, ERGAS_RATIO, EVAL_BLOCK_LR, EVAL_HALO_HR,
+                                                  EVAL_RUNS_DIR, HR_HIST_BINS, INFER_OVERLAP_LR, INFER_TILE_LR,
+                                                  LFA_SIGMA_LR, METRICS_CSV_FIELDS, R_PERCENTILE, SCENE_NOTES,
+                                                  SHIFT_KEYS, SHIFT_SIGN, SR_EVAL_RUNS_DIR, SSIM_RADIUS)
 from satsr.data.config.general_configs import (BANDS, GLOBAL_SHIFTS_PATH, HR_HIST_DIR, HR_PIXEL_SIZE, MASK_USABLE,
-                                               PAIRED_SCENES, RADIOMETRY_PATH, SCALE)
-from satsr.inference.tiled import bicubic_upsample, predict_tiled
-from satsr.metrics.bootstrap import percentile_from_histogram, psnr_bc_mean
-from satsr.metrics.image_metrics import (cpsnr_from_moments, cpsnr_moments, ergas, false_floor_counts, floor_counts,
-                                         parabola_peak, sam_sums, ssim_map, summary)
+                                               PAIRED_SCENES, RADIOMETRY_PATH, SCALE, SEED)
+from satsr.data.config.training_configs import AUTOCAST_DTYPE
+from satsr.inference.low_freq import lfa_tile_fn
+from satsr.inference.tiled import bicubic_upsample, model_batch_fn, predict_tiled
+from satsr.metrics.bootstrap import bootstrap_delta, psnr_bc_mean, sr_beats_reference
+from satsr.metrics.data_range import hr_data_range
+from satsr.metrics.image_metrics import cpsnr_from_moments, cpsnr_moments, ergas, sam_sums, ssim_map, summary
 from satsr.metrics.moments import N, combine, moments
 from satsr.utils.arrays import valid_from_bands
+from satsr.utils.csv_logs import write_csv
 from satsr.utils.io.grid import hr_offset, lookup_lr
-from satsr.utils.io.rasters import iter_row_chunks, raster_env, read_grid, read_window
+from satsr.utils.io.rasters import raster_env, read_grid, read_window
 from satsr.utils.json_logs import new_run_dir, read_json, write_json
 from satsr.utils.scenes import paired_scenes, scene_mask, train_scenes
 
-
-def hr_histogram(scene):
-    """Per-band full histogram of valid HR pixels, cached in data/processed/hr_hist (delete if HR changes)."""
-    path = HR_HIST_DIR / f"{scene.stem}.npy"
-    if path.exists():
-        return np.load(path)
-    hist = np.zeros((BANDS, HR_HIST_BINS), np.int64)
-    for _, chunk in iter_row_chunks(scene.hr_path, 512):
-        valid = valid_from_bands(chunk)
-        for b in range(chunk.shape[0]):
-            hist[b] += np.bincount(chunk[b][valid], minlength=HR_HIST_BINS)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.save(path, hist)
-    return hist
-
-
-def data_range(scenes, train):
-    """R_b per band: exact R_PERCENTILE of the valid HR pixels of the training scenes."""
-    hist = sum(hr_histogram(scenes[name]) for name in train)
-    return np.array([percentile_from_histogram(hist[b], R_PERCENTILE) for b in range(BANDS)], float)
+ALL_FOLDS = ["F" + name for name in PAIRED_SCENES]
 
 
 def g_options(radiometry, scenes, train):
@@ -62,15 +42,14 @@ def g_options(radiometry, scenes, train):
 
 
 def block_grid(lr_size, out_size, lr_pixel):
-    """EVAL_BLOCK_LR blocks aligned to the LR origin, as (start, stop) on the output grid; the last block runs
-    to the output edge."""
+    """EVAL_BLOCK_LR blocks aligned to the LR origin as (start, stop) on the output grid; the last ends at the edge."""
     edges = [hr_offset(i, lr_pixel, HR_PIXEL_SIZE) for i in range(0, lr_size, EVAL_BLOCK_LR)]
     return list(zip(edges, edges[1:] + [out_size]))
 
 
 def read_block(scene, sr_path, code0, lr_pixel, rows, cols, offsets):
-    """SR, code-0 & SR-valid mask and HR windows (HR read at output position + offset) with EVAL_HALO_HR on
-    each side. Pixels outside a raster read as 0 (nodata)."""
+    """SR, code-0 & SR-valid mask and HR windows (HR at output position + offset) with EVAL_HALO_HR on each side;
+    pixels outside a raster read as 0."""
     halo = EVAL_HALO_HR
     r0, c0 = rows[0] - halo, cols[0] - halo
     h, w = rows[1] - rows[0] + 2 * halo, cols[1] - cols[0] + 2 * halo
@@ -81,14 +60,11 @@ def read_block(scene, sr_path, code0, lr_pixel, rows, cols, offsets):
 
 
 def first_pass(blocks, read, offsets):
-    """Per shift key: block moments, SAM sums and floor counts; plus merged cPSNR moments on unshifted HR."""
+    """Per shift key: block moments and SAM sums; plus merged cPSNR moments on unshifted HR."""
     halo, s = EVAL_HALO_HR, CPSNR_MAX_SHIFT
     core = (slice(None), slice(halo, -halo), slice(halo, -halo))
     pad = slice(halo - s, -(halo - s))
-    acc = {key: {"blocks": [], "sam_sum": 0.0, "sam_count": 0,
-                 "hr_at_floor": np.zeros(BANDS, np.int64), "sr_at_floor": np.zeros(BANDS, np.int64),
-                 "hr_above_floor": np.zeros(BANDS, np.int64), "sr_false_floor": np.zeros(BANDS, np.int64)}
-           for key in SHIFT_KEYS}
+    acc = {key: {"blocks": [], "sam_sum": 0.0, "sam_count": 0} for key in SHIFT_KEYS}
     cpsnr = None
     pixels = []
     for rows, cols in blocks:
@@ -101,12 +77,6 @@ def first_pass(blocks, read, offsets):
             total, count = sam_sums(sr[core], hr[core], mask)
             a["sam_sum"] += total
             a["sam_count"] += count
-            at_floor, sr_low = floor_counts(sr[core], hr[core], mask)
-            a["hr_at_floor"] += at_floor
-            a["sr_at_floor"] += sr_low
-            above, clipped = false_floor_counts(sr[core], hr[core], mask)
-            a["hr_above_floor"] += above
-            a["sr_false_floor"] += clipped
         clear = mask0 & valid_from_bands(hrs["zero"])
         m = cpsnr_moments(sr[core], hrs["zero"][:, pad, pad], clear[halo:-halo, halo:-halo], clear[pad, pad], s)
         cpsnr = m if cpsnr is None else combine([cpsnr, m])
@@ -132,39 +102,32 @@ def ssim_pass(blocks, read, offsets, fits, r_b):
 
 
 def evaluate_scene(scene, sr_path, global_shift, r_b):
-    """All metrics of one SR file against the HR of its scene. Detailed metrics are reported at +D ("plus",
-    the main result) and 0 ("zero"); PSNR-bc is also computed at -D for the shift-sign diagnostic."""
+    """All metrics of one SR file against the HR of its scene, at +D ("plus", main result) and 0 ("zero")."""
     lr_grid, hr_grid, sr_grid = read_grid(scene.lr_path), read_grid(scene.hr_path), read_grid(sr_path)
     if (sr_grid.width, sr_grid.height) != (hr_grid.width, hr_grid.height) or \
             max(abs(a - b) for a, b in zip(tuple(sr_grid.transform)[:6], tuple(hr_grid.transform)[:6])) > 1e-6:
         raise ValueError(f"SR grid of {sr_path.name} differs from the HR grid")
     lr_pixel = (abs(lr_grid.transform.a), abs(lr_grid.transform.e))
     dx, dy = SHIFT_SIGN * global_shift["Dx_hr"], SHIFT_SIGN * global_shift["Dy_hr"]
-    offsets = {"plus": (dx, dy), "zero": (0, 0), "minus": (-dx, -dy)}
+    offsets = {"plus": (dx, dy), "zero": (0, 0)}
     blocks = [(rows, cols) for rows in block_grid(lr_grid.height, hr_grid.height, lr_pixel[1])
               for cols in block_grid(lr_grid.width, hr_grid.width, lr_pixel[0])]
     read = partial(read_block, scene, sr_path, scene_mask(scene) == MASK_USABLE, lr_pixel)
 
     acc, cpsnr, pixels = first_pass(blocks, read, offsets)
     totals = {key: combine(acc[key]["blocks"]) for key in SHIFT_KEYS}
-    bc = {key: psnr_bc_mean(totals[key], r_b) for key in SHIFT_KEYS}
-    reported = ("plus", "zero")
-    fits = {key: summary(totals[key], r_b) for key in reported}
-    ssim = ssim_pass(blocks, read, {key: offsets[key] for key in reported}, fits, r_b)
+    fits = {key: summary(totals[key], r_b) for key in SHIFT_KEYS}
+    ssim = ssim_pass(blocks, read, offsets, fits, r_b)
 
     block_moments = np.stack(acc["plus"]["blocks"])
-    out = {"sign_check_ok": bool(bc["plus"] >= bc["zero"]), "minus_beats_plus": bool(bc["minus"] > bc["plus"]),
-           "parabola_peak_D": parabola_peak(bc), "psnr_bc_mean_by_shift": bc,
+    out = {"psnr_bc_mean_by_shift": {key: psnr_bc_mean(totals[key], r_b) for key in SHIFT_KEYS},
            "cpsnr": cpsnr_from_moments(cpsnr, r_b), "cpsnr_moments": cpsnr,
            "block_moments": block_moments, "block_pixels": pixels,
            "bootstrap_blocks": int((block_moments[:, 0, N] >= BOOT_MIN_FRACTION * pixels).sum())}
-    for key in reported:
+    for key in SHIFT_KEYS:
         a = acc[key]
         out[key] = {**fits[key], "ssim": ssim[key], "sam": a["sam_sum"] / max(a["sam_count"], 1),
-                    "ergas": ergas(totals[key], ERGAS_RATIO),
-                    "floor_ratio": a["sr_at_floor"] / np.maximum(a["hr_at_floor"], 1),
-                    "false_floor_ratio": a["sr_false_floor"] / np.maximum(a["hr_above_floor"], 1),
-                    "n_pixels": totals[key][:, N].astype(int)}
+                    "ergas": ergas(totals[key], ERGAS_RATIO), "n_pixels": totals[key][:, N].astype(int)}
     return out
 
 
@@ -173,19 +136,17 @@ def metric_rows(base, res):
     rows = []
     for key, shifted in (("plus", "yes"), ("zero", "no")):
         r = res[key]
-        per_band = {"psnr_raw": ("DN after g", r["psnr_raw"]), "psnr_bc": ("DN after bias correction", r["psnr_bc"]),
-                    "ssim": ("DN after bias correction", r["ssim"]), "floor_ratio": ("DN after g", r["floor_ratio"]),
-                    "false_floor_ratio": ("DN after g; share of HR > 1 pixels with SR = 1", r["false_floor_ratio"])}
-        for metric, (domain, values) in per_band.items():
+        n_min = int(r["n_pixels"].min())
+        per_band = {"psnr_raw": "DN after g", "psnr_bc": "DN after bias correction", "ssim": "DN after bias correction"}
+        for metric, domain in per_band.items():
             for b in range(BANDS):
-                rows.append({**base, "shifted": shifted, "metric": metric, "band": b + 1, "value": values[b],
+                rows.append({**base, "shifted": shifted, "metric": metric, "band": b + 1, "value": r[metric][b],
                              "domain": domain, "R_b": base["R_b"][b], "n_pixels": r["n_pixels"][b]})
-            if metric not in ("floor_ratio", "false_floor_ratio"):
-                rows.append({**base, "shifted": shifted, "metric": metric, "band": "mean",
-                             "value": float(np.mean(values)), "domain": domain, "n_pixels": int(r["n_pixels"].min())})
+            rows.append({**base, "shifted": shifted, "metric": metric, "band": "mean",
+                         "value": float(np.mean(r[metric])), "domain": domain, "n_pixels": n_min})
         for metric in ("sam", "ergas"):
             rows.append({**base, "shifted": shifted, "metric": metric, "band": "all", "value": r[metric],
-                         "domain": "DN after g", "n_pixels": int(r["n_pixels"].min())})
+                         "domain": "DN after g", "n_pixels": n_min})
     cp = res["cpsnr"]
     note = "; ".join(x for x in (base["note"], CPSNR_WARNING) if x)
     domain = "DN after g, bias per band, u,v = %d,%d" % cp["shift_uv"]
@@ -200,58 +161,99 @@ def metric_rows(base, res):
     return rows
 
 
+def c_sr(block_moments, block_pixels, reference, r_b):
+    """Delta PSNR-bc against a reference run's blocks_<fold>_<g>.npz with its block-bootstrap CI; both runs must share
+    the blocks and, block by block, the masked pixel count (same mask)."""
+    if not (np.array_equal(reference["pixels"], block_pixels)
+            and np.array_equal(reference["moments"][:, :, N], block_moments[:, :, N])):
+        raise ValueError("reference blocks differ from this run in layout or masked pixel counts")
+    result = bootstrap_delta(block_moments, reference["moments"], block_pixels, r_b, BOOT_ITERATIONS, SEED,
+                             BOOT_MIN_FRACTION)
+    return {**result, "min_delta": C_SR_MIN_DELTA, "passes": sr_beats_reference(result, C_SR_MIN_DELTA)}
+
+
+def network_method(weights, use_params, lfa):
+    """(method name, tile predict_fn, fold, log entry) of a trained network, optionally with the splice."""
+    net, meta = load_trained_weights(weights, use_ema=not use_params)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    dtype = getattr(torch, AUTOCAST_DTYPE) if device.type == "cuda" else None
+    batch_fn = model_batch_fn(net.to(device), meta["norm"]["s_b"], meta["norm"]["mu_b"], device, dtype)
+    predict_fn = lambda tile: batch_fn(tile[None])[0]  # noqa: E731
+    if lfa:
+        predict_fn = lfa_tile_fn(predict_fn, LFA_SIGMA_LR)
+    name = f"{meta['arch']['name']}_{'params' if use_params else 'ema'}{'_lfa' if lfa else ''}"
+    entry = {"weights": str(weights), "weights_key": "params" if use_params else "params_ema", "iter": meta["iter"],
+             "norm": meta["norm"], "device": str(device), "autocast": str(dtype),
+             "lfa_sigma_lr": LFA_SIGMA_LR if lfa else None}
+    return name, predict_fn, meta["fold"], entry
+
+
+def evaluate_fold(fold, run_dir, method, predict_fn, reference):
+    """SR of the fold's val scene for each g, its metric rows, log entry and blocks file; bootstrap test if asked."""
+    val = fold[1:]
+    train = train_scenes(val)
+    scenes = paired_scenes()
+    scene = scenes[val]
+    r_b = hr_data_range([scenes[name] for name in train], HR_HIST_DIR, HR_HIST_BINS, R_PERCENTILE)
+    options = g_options(read_json(RADIOMETRY_PATH), scenes, train)
+    shift = read_json(GLOBAL_SHIFTS_PATH)[scene.stem]
+    log, rows = {"train": train, "val": val, "R_b": r_b, "global_shift": shift, "g": options}, []
+    for g_name, (g_a, g_b) in options.items():
+        sr_path = run_dir / "sr" / f"{scene.stem}_{g_name}_sr_native.tif"
+        predict_tiled(scene.lr_path, sr_path, predict_fn, g_a, g_b, SCALE, HR_PIXEL_SIZE, INFER_TILE_LR,
+                      INFER_OVERLAP_LR)
+        res = evaluate_scene(scene, sr_path, shift, r_b)
+        np.savez(run_dir / f"blocks_{fold}_{g_name}.npz", moments=res["block_moments"],
+                 pixels=res["block_pixels"], cpsnr_moments=res["cpsnr_moments"])
+        base = {"run_id": run_dir.name, "exp": run_dir.parent.name, "fold": fold, "val_scene": val,
+                "method": method, "g": g_name, "R_b": r_b.tolist(),
+                "mask": "approved mask code 0 (looked up by coordinates) & HR valid & SR valid",
+                "dx_lr": shift["dx_lr"], "dy_lr": shift["dy_lr"], "Dx_hr": shift["Dx_hr"] * SHIFT_SIGN,
+                "Dy_hr": shift["Dy_hr"] * SHIFT_SIGN, "shift_sign": SHIFT_SIGN, "note": SCENE_NOTES.get(val, ""),
+                "bootstrap_blocks": res["bootstrap_blocks"]}
+        rows.extend(metric_rows(base, res))
+        bc = res["psnr_bc_mean_by_shift"]
+        log[g_name] = {"psnr_bc_mean_by_shift": bc, "cpsnr_shift_uv": res["cpsnr"]["shift_uv"],
+                       "bootstrap_blocks": res["bootstrap_blocks"]}
+        print(method, fold, g_name, "PSNR-bc 0/+D", [round(bc[k], 3) for k in ("zero", "plus")],
+              "cPSNR", round(float(np.mean(res["cpsnr"]["cpsnr"])), 3),
+              "SSIM", round(float(np.mean(res["plus"]["ssim"])), 4))
+        if reference is not None:
+            ref = np.load(EVAL_RUNS_DIR / reference / f"blocks_{fold}_{g_name}.npz")
+            result = c_sr(res["block_moments"], res["block_pixels"], ref, r_b)
+            log[g_name]["c_sr"] = result
+            print("SR vs bicubic", fold, g_name, "reference", reference, "delta", round(result["delta"], 4),
+                  "CI 95 %", [round(result["ci_low"], 4), round(result["ci_high"], 4)], "blocks",
+                  result["blocks_used"], "passes", result["passes"])
+    return rows, log
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--folds", nargs="+", default=["F" + name for name in PAIRED_SCENES])
+    parser.add_argument("--folds", nargs="+", default=None, help="bicubic only; default: all four folds")
     parser.add_argument("--run-id", default=None, help="run folder name (default: timestamp)")
+    parser.add_argument("--weights", type=Path, default=None, help="trained network instead of bicubic")
+    parser.add_argument("--params", action="store_true", help="use the trained weights, not the moving average")
+    parser.add_argument("--lfa", action="store_true", help="splice each network tile with bicubic low frequencies")
+    parser.add_argument("--reference", default=None, help="bicubic run id for the SR-beats-bicubic bootstrap test")
     args = parser.parse_args()
 
-    scenes = paired_scenes()
-    global_shifts = read_json(GLOBAL_SHIFTS_PATH)
-    radiometry = read_json(RADIOMETRY_PATH)
-    run_dir = new_run_dir(EVAL_RUNS_DIR) if args.run_id is None else EVAL_RUNS_DIR / args.run_id
+    if args.weights is None:
+        method, predict_fn, folds, runs_dir, entry = ("bicubic", partial(bicubic_upsample, scale=SCALE),
+                                                      args.folds or ALL_FOLDS, EVAL_RUNS_DIR, {})
+    else:
+        method, predict_fn, fold, entry = network_method(args.weights, args.params, args.lfa)
+        if fold not in ALL_FOLDS or args.folds not in (None, [fold]):
+            raise ValueError(f"weights of fold {fold} can only be evaluated on that fold's val scene")
+        folds, runs_dir = [fold], SR_EVAL_RUNS_DIR
+    run_dir = runs_dir / args.run_id if args.run_id else new_run_dir(runs_dir, "lfa_" if args.lfa else "")
     run_dir.mkdir(parents=True, exist_ok=True)
-    log, rows = {"folds": {}}, []
+    log, rows = {"method": method, **entry, "reference": args.reference, "folds": {}}, []
     with raster_env():
-        for fold in args.folds:
-            val = fold[1:]
-            train = train_scenes(val)
-            scene = scenes[val]
-            r_b = data_range(scenes, train)
-            options = g_options(radiometry, scenes, train)
-            shift = global_shifts[scene.stem]
-            log["folds"][fold] = {"train": train, "val": val, "R_b": r_b, "global_shift": shift, "g": options}
-            for g_name, (g_a, g_b) in options.items():
-                sr_path = run_dir / "sr" / f"{scene.stem}_{g_name}_sr_native.tif"
-                predict_tiled(scene.lr_path, sr_path, partial(bicubic_upsample, scale=SCALE), g_a, g_b, SCALE,
-                              HR_PIXEL_SIZE, INFER_TILE_LR, INFER_OVERLAP_LR)
-                res = evaluate_scene(scene, sr_path, shift, r_b)
-                np.savez(run_dir / f"blocks_{fold}_{g_name}.npz", moments=res["block_moments"],
-                         pixels=res["block_pixels"], cpsnr_moments=res["cpsnr_moments"])
-                base = {"run_id": run_dir.name, "exp": "bicubic_baseline", "fold": fold, "val_scene": val,
-                        "method": "bicubic", "g": g_name, "R_b": r_b.tolist(),
-                        "mask": "approved mask code 0 (looked up by coordinates) & HR valid & SR valid",
-                        "dx_lr": shift["dx_lr"], "dy_lr": shift["dy_lr"], "Dx_hr": shift["Dx_hr"] * SHIFT_SIGN,
-                        "Dy_hr": shift["Dy_hr"] * SHIFT_SIGN, "shift_sign": SHIFT_SIGN,
-                        "sign_check_ok": res["sign_check_ok"], "note": SCENE_NOTES.get(val, ""),
-                        "bootstrap_blocks": res["bootstrap_blocks"]}
-                rows.extend(metric_rows(base, res))
-                bc = res["psnr_bc_mean_by_shift"]
-                log["folds"][fold][g_name] = {
-                    "shift_sign": SHIFT_SIGN, "sign_check_ok": res["sign_check_ok"],
-                    "minus_beats_plus": res["minus_beats_plus"], "parabola_peak_D": res["parabola_peak_D"],
-                    "psnr_bc_mean_by_shift": bc, "false_floor_ratio_by_band": res["plus"]["false_floor_ratio"],
-                    "cpsnr_shift_uv": res["cpsnr"]["shift_uv"],
-                    "cpsnr_per_band_best_shift_uv": res["cpsnr"]["per_band_best_shift_uv"],
-                    "bootstrap_blocks": res["bootstrap_blocks"]}
-                print("bicubic", fold, g_name, "PSNR-bc -D/0/+D", [round(bc[k], 3) for k in ("minus", "zero", "plus")],
-                      "cPSNR", round(float(np.mean(res["cpsnr"]["cpsnr"])), 3),
-                      "SSIM", round(float(np.mean(res["plus"]["ssim"])), 4))
-
-    with open(run_dir / "metrics.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=METRICS_CSV_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
+        for fold in folds:
+            fold_rows, log["folds"][fold] = evaluate_fold(fold, run_dir, method, predict_fn, args.reference)
+            rows.extend(fold_rows)
+    write_csv(run_dir / "metrics.csv", METRICS_CSV_FIELDS, rows)
     write_json(run_dir / "log.json", log)
     print("written", run_dir / "metrics.csv")
 

@@ -1,0 +1,11 @@
+Third-party code in this repository
+
+satsr/archs/network_swinir.py
+  Source:   https://github.com/JingyunLiang/SwinIR, file models/network_swinir.py
+  Commit:   6545850fbf8df298df73d81f3e8cba638787c8bd
+  SHA-256:  9e143898679ebeebc5d2fc94ad1b89c38aa4a4d43da4e0fcba0f93e476994913
+  License:  Apache License 2.0 (third_party_licenses/SwinIR_LICENSE)
+  Status:   copied byte for byte, not modified. The x6 head, checkpoint loading and stem initialisation of this
+            project live in satsr/archs/swinir_arch.py.
+  Note:     this file is exempt from the project rules "no unused functions" and the comment style rules, so it
+            can stay identical to the upstream file (checked by tests/test_archs.py).

@@ -1,9 +1,5 @@
-"""Registration of each paired scene: one global LR -> HR shift, applied to every patch.
-
-LR and HR (area-averaged onto the LR grid) are compared as per-band z-score composites. The global shift is the
-phase correlation of a central crop. Each patch with enough usable pixels also gets its own estimate on a
-context window; it is only used to flag patches whose reliable estimate disagrees with the global shift.
-Writes global_shifts.json and one shifts_<stem>.parquet per scene, plus a flag map PNG for review."""
+"""Registration of each paired scene: one global LR -> HR shift (phase correlation of z-score composites) applied
+to every patch; per-patch estimates only flag disagreeing patches. Writes global_shifts.json and shifts tables."""
 import numpy as np
 import pandas as pd
 
@@ -15,10 +11,9 @@ from satsr.data.config.preprocessing_configs import (REG_GLOBAL_MAX_CROP, REG_GL
                                                      REG_RESIDUAL_LIMIT_HR, REG_UPSAMPLE, REG_WINDOW)
 from satsr.preprocessing.registration import center_crop, drop_flags, patch_grid, phase_corr, residual_hr, to_hr_px
 from satsr.utils.arrays import scene_zscore_composite
-from satsr.utils.io.rasters import raster_env, read_array, read_grid, read_hr_down, write_png
+from satsr.utils.io.rasters import raster_env, read_array, read_grid, read_hr_down
 from satsr.utils.json_logs import new_run_dir, write_json
 from satsr.utils.scenes import paired_scenes, scene_mask
-from satsr.visualization.overlays import patch_flag_map
 
 
 def patch_estimates(mask, lr_comp, hr_comp, valid):
@@ -40,7 +35,7 @@ def patch_estimates(mask, lr_comp, hr_comp, valid):
 
 
 def register_scene(scene):
-    """Returns (global shift dict, per-patch table, mask shape)."""
+    """Returns (global shift dict, per-patch table)."""
     mask = scene_mask(scene)
     grid = read_grid(scene.lr_path)
     lr = read_array(scene.lr_path)
@@ -68,7 +63,7 @@ def register_scene(scene):
     df["applied_south_m"] = global_hr[1] * HR_PIXEL_SIZE
     df["residual_hr"] = residual_hr(estimate_hr, global_hr, df["psr"].to_numpy(), REG_MIN_PSR)
     shift = {"dx_lr": gdx, "dy_lr": gdy, "psr": gpsr, "Dx_hr": int(global_hr[0]), "Dy_hr": int(global_hr[1])}
-    return shift, df, mask.shape
+    return shift, df
 
 
 def main():
@@ -76,11 +71,9 @@ def main():
     global_shifts, reports = {}, {}
     with raster_env():
         for name, scene in paired_scenes().items():
-            shift, df, shape = register_scene(scene)
+            shift, df = register_scene(scene)
             SHIFTS_DIR.mkdir(parents=True, exist_ok=True)
             df.to_parquet(SHIFTS_DIR / f"shifts_{scene.stem}.parquet", index=False)
-            write_png(out_dir / f"patch_flags_{scene.stem}.png",
-                      patch_flag_map(df, shape, PATCH_STRIDE, REG_MIN_PSR, REG_MAX_PATCH_GLOBAL_DIST))
             reliable = df[df["psr"] >= REG_MIN_PSR]
             global_shifts[scene.stem] = shift
             reports[scene.stem] = {

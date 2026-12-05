@@ -2,12 +2,8 @@ import numpy as np
 
 
 def phase_corr(a, b, valid, max_shift, upsample, exclude_half):
-    """Displacement of b relative to a in pixels (dx east, dy south, sub-pixel), plus correlation peak and PSR.
-
-    Hann-windowed normalised cross-power spectrum; integer peak searched within |d| <= max_shift, then refined
-    by an upsampled DFT around it (Guizar-Sicairos et al. 2008). PSR = (peak - mean) / std of the correlation
-    surface outside a (2 * exclude_half + 1)^2 box around the integer peak.
-    """
+    """Sub-pixel shift of b relative to a (dx east, dy south), peak and PSR: Hann-windowed phase correlation, integer
+    peak within +-max_shift, upsampled-DFT refinement (Guizar-Sicairos 2008)."""
     cross = _cross_power(a, b, valid)
     surface = np.real(np.fft.ifft2(cross))
     h, w = surface.shape

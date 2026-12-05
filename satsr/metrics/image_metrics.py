@@ -1,3 +1,4 @@
+"""Image metrics on DN arrays: cPSNR, SSIM, SAM, ERGAS and the per-band PSNR summary."""
 import numpy as np
 from scipy import ndimage
 
@@ -5,9 +6,8 @@ from satsr.metrics.moments import MY, bias_fit, mse_bias_corrected, mse_raw, psn
 
 
 def cpsnr_moments(sr, hr_padded, mask, mask_padded, max_shift):
-    """cPSNR accumulators (PROBA-V challenge definition). sr: (bands, H, W) core; hr_padded, mask_padded: same
-    core with max_shift extra pixels on every side. For each shift (u, v) the residual d = HR(p + (u, v)) - SR(p) on
-    mask(p) & mask_padded(p + (u, v)). Returns (2s+1, 2s+1, bands, 6) moments of d (x = y = d)."""
+    """cPSNR moments (PROBA-V definition) of d = HR(p + (u, v)) - SR(p) for every shift; HR and its mask carry
+    max_shift extra px on each side. Returns (2s+1, 2s+1, bands, 6)."""
     s = max_shift
     h, w = mask.shape
     sr = sr.astype(np.float64)
@@ -26,19 +26,13 @@ def cpsnr_moments(sr, hr_padded, mask, mask_padded, max_shift):
 
 
 def cpsnr_from_moments(m, data_range):
-    """cPSNR: bias b_{u,v} per band (MSE = Cdd / n); ONE shift (u, v) for all bands,
-    the one with the highest band-mean PSNR. Per-band best shifts are returned for the log only."""
+    """cPSNR per band (bias removed per band) at ONE shift (u, v) for all bands: the best band-mean PSNR."""
     s = (m.shape[0] - 1) // 2
     with np.errstate(divide="ignore", invalid="ignore"):
         per = psnr(m[..., 3] / m[..., 0], data_range)  # (2s+1, 2s+1, bands)
     per = np.where(m[..., 0] > 0, per, -np.inf)
     i, j = np.unravel_index(np.argmax(per.mean(axis=2)), per.shape[:2])
-    flat = per.reshape(-1, per.shape[2])
-    best = np.argmax(flat, axis=0)
-    return {"cpsnr": per[i, j], "shift_uv": (int(j - s), int(i - s)),
-            "surface_band_mean_rows_v_cols_u": per.mean(axis=2),
-            "per_band_best_shift_uv": [(int(k % per.shape[1] - s), int(k // per.shape[1] - s)) for k in best],
-            "per_band_best_cpsnr": flat[best, np.arange(per.shape[2])]}
+    return {"cpsnr": per[i, j], "shift_uv": (int(j - s), int(i - s))}
 
 
 def ssim_map(x, y, data_range, sigma=1.5, radius=5, k1=0.01, k2=0.03):
@@ -64,29 +58,9 @@ def sam_sums(x, y, mask):
     return float(np.degrees(np.arccos(cos)).sum()), int(ok.sum())
 
 
-def floor_counts(sr, hr, mask):
-    """Per band: number of masked pixels with HR == 1, and how many of them have SR <= 1."""
-    at_floor = (hr == 1) & mask
-    return at_floor.sum(axis=(1, 2)), (at_floor & (sr <= 1)).sum(axis=(1, 2))
-
-
-def false_floor_counts(sr, hr, mask):
-    """Per band: number of masked pixels with HR > 1, and how many of them have SR <= 1 (clipped to floor)."""
-    above = (hr > 1) & mask
-    return above.sum(axis=(1, 2)), (above & (sr <= 1)).sum(axis=(1, 2))
-
-
 def ergas(m, ratio):
     """100 * (h/l) * sqrt(mean_b RMSE_b^2 / mu_b^2), mu_b = mean of the reference (HR)."""
     return float(100 * ratio * np.sqrt(np.mean(mse_raw(m) / m[..., MY] ** 2)))
-
-
-def parabola_peak(bc):
-    """Shift-sign diagnostic: vertex t of the parabola through PSNR-bc at t = -1, 0, +1 (keys minus, zero, plus;
-    t in units of the signed D). None if the three points do not form a maximum."""
-    slope = (bc["plus"] - bc["minus"]) / 2
-    curve = (bc["plus"] + bc["minus"]) / 2 - bc["zero"]
-    return float(-slope / (2 * curve)) if curve < 0 else None
 
 
 def summary(m, data_range):

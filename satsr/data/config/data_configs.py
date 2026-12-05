@@ -8,7 +8,6 @@ PATCH_MIN_USABLE = 0.5
 # Patch class from its water share on the region map: water > 0.9, land < 0.1, otherwise mixed.
 REGION_WATER_PATCH = 0.9
 REGION_LAND_PATCH = 0.1
-MIN_LAND_PATCH_FRACTION = 0.15  # warn when a scene has fewer land patches than this
 
 # Per-band scale s_b = this percentile of usable LR pixels of the fold's training scenes.
 NORM_PERCENTILE = 99.5
@@ -17,3 +16,5 @@ NORM_PERCENTILE = 99.5
 VAL_TILE_LR = 256
 VAL_TILE_MIN_USABLE = 0.5
 VAL_TILE_MAX = 16
+
+AUG_MODES = 8                   # flips/rotations of the square used by training augmentation

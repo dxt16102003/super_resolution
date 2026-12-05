@@ -41,9 +41,8 @@ def sampling_weights(classes):
 
 
 def select_val_tiles(mask, block, min_usable, max_tiles):
-    """Fixed validation tiles from the mask only: whole block x block LR blocks aligned to the LR origin with
-    >= min_usable code-0 pixels, in raster order, then evenly spaced picks at indices round(k * M / max_tiles),
-    k = 0..max_tiles-1 (duplicates removed when M < max_tiles). Returns [(row, col, usable_fraction)] and M."""
+    """Fixed val tiles from the mask only: LR blocks with >= min_usable code-0 pixels in raster order, picked at
+    indices round(k * M / max_tiles). Returns [(row, col, usable_fraction)] and M."""
     kept = []
     for r in range(0, mask.shape[0] - block + 1, block):
         for c in range(0, mask.shape[1] - block + 1, block):

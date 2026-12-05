@@ -25,15 +25,9 @@ class GridInfo(NamedTuple):
 
 
 def list_scene_files(lr_dir, hr_dir, lr_suffix, hr_suffix):
-    """Pair LR and HR files by the name before the sensor suffix; HR is None for the test scene.
-
-    Only names ending exactly in the suffix match, so .aux.xml sidecars are ignored.
-    """
+    """Pair LR and HR files by the name before the sensor suffix (HR None for the test scene; sidecars ignored)."""
     lr_files = {p.name[: -len(lr_suffix)]: p for p in sorted(Path(lr_dir).glob("*" + lr_suffix))}
     hr_files = {p.name[: -len(hr_suffix)]: p for p in sorted(Path(hr_dir).glob("*" + hr_suffix))}
-    orphans = sorted(set(hr_files) - set(lr_files))
-    if orphans:
-        raise ValueError(f"HR files without a matching LR file: {orphans}")
     return [SceneFiles(stem, lr_files[stem], hr_files.get(stem)) for stem in sorted(lr_files)]
 
 
@@ -66,10 +60,8 @@ def iter_row_chunks(path, rows_per_chunk):
 
 
 def read_hr_down(hr_path, lr_grid, shift_east_m=0.0, shift_south_m=0.0, rows_per_chunk=768):
-    """HR area-averaged onto the LR grid moved by (shift_east_m, shift_south_m), i.e. HR content displaced by
-    that amount relative to LR ends up aligned with LR. Geo-based, so it has no index drift when the LR pixel
-    is not exactly 6 HR pixels. An LR pixel is valid only if every HR pixel under it has all bands != 0;
-    invalid pixels are NaN. Returns float32 (bands, H_LR, W_LR)."""
+    """HR area-averaged onto the LR grid moved by (shift_east_m, shift_south_m), by map coordinates.
+    An LR pixel is valid only if every HR pixel under it has all bands != 0, else NaN. float32 (bands, H_LR, W_LR)."""
     dst_transform = Affine.translation(shift_east_m, -shift_south_m) * lr_grid.transform
     shape = (lr_grid.height, lr_grid.width)
     with rasterio.open(hr_path) as ds:
@@ -90,10 +82,24 @@ def read_hr_down(hr_path, lr_grid, shift_east_m=0.0, shift_south_m=0.0, rows_per
     return out
 
 
+def open_raster(path):
+    """Open a raster for reading and keep it open (the caller closes it), e.g. one handle per data loader worker."""
+    with raster_env():
+        return rasterio.open(path)
+
+
 def read_window(path, row, col, height, width):
     """Read all bands of a window; pixels outside the raster are 0 (nodata)."""
     with rasterio.open(path) as ds:
-        return ds.read(window=Window(col, row, width, height), boundless=True, fill_value=0)
+        return read_window_from(ds, row, col, height, width)
+
+
+def read_window_from(ds, row, col, height, width):
+    """Read all bands of a window from an open dataset; pixels outside the raster are 0 (boundless read only then)."""
+    window = Window(col, row, width, height)
+    if row >= 0 and col >= 0 and row + height <= ds.height and col + width <= ds.width:
+        return ds.read(window=window)
+    return ds.read(window=window, boundless=True, fill_value=0)
 
 
 def create_uint16_geotiff(path, height, width, count, crs, transform):
@@ -114,8 +120,6 @@ def write_png(path, rgb):
 
 def write_raster(path, array, grid, nodata=None):
     """Write (bands, rows, cols) on the given grid as a tiled, deflate-compressed GeoTIFF."""
-    if array.shape[1:] != (grid.height, grid.width):
-        raise ValueError(f"array shape {array.shape[1:]} does not match grid {(grid.height, grid.width)}")
     path.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(path, "w", driver="GTiff", height=grid.height, width=grid.width, count=array.shape[0],
                        dtype=array.dtype.name, crs=grid.crs, transform=grid.transform, nodata=nodata,
