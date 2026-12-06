@@ -2,24 +2,13 @@
 Files already converted are skipped (delete the target to redo it)."""
 import argparse
 import os
-import subprocess
+
+import rasterio
+from rasterio.shutil import copy as raster_copy
 
 from satsr.data.config.general_configs import HR_SUFFIX, LR_SUFFIX, RAW_HR_DIR, RAW_LR_DIR, TILED_DIR
 from satsr.data.config.preprocessing_configs import TILE_BLOCK_SIZE, TILE_COMPRESS, TILE_PREDICTOR
 from satsr.utils.io.rasters import list_scene_files
-
-
-def build_command(src, dst, compress):
-    return [
-        "gdal_translate", "-of", "GTiff",
-        "-co", "TILED=YES",
-        "-co", f"BLOCKXSIZE={TILE_BLOCK_SIZE}",
-        "-co", f"BLOCKYSIZE={TILE_BLOCK_SIZE}",
-        "-co", f"COMPRESS={compress}",
-        "-co", f"PREDICTOR={TILE_PREDICTOR}",
-        "-co", "BIGTIFF=IF_SAFER",
-        str(src), str(dst),
-    ]
 
 
 def main():
@@ -31,15 +20,18 @@ def main():
     scenes = list_scene_files(RAW_LR_DIR, RAW_HR_DIR, LR_SUFFIX, HR_SUFFIX)
     sources = [path for scene in scenes for path in (scene.lr_path, scene.hr_path) if path is not None]
     TILED_DIR.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "GDAL_PAM_ENABLED": "NO"}   # never write .aux.xml next to the raw files
-    for src in sources:
-        dst = TILED_DIR / src.name
-        if dst.exists():
-            continue
-        partial = dst.with_name(dst.name + ".partial")    # a half-written file never carries the final name
-        subprocess.run(build_command(src, partial, args.compress), check=True, env=env)
-        os.replace(partial, dst)
-        print("converted", dst.name)
+    with rasterio.Env(GDAL_PAM_ENABLED="NO"):   # never write .aux.xml next to the raw files
+        for src in sources:
+            dst = TILED_DIR / src.name
+            if dst.exists():
+                continue
+            partial = dst.with_name(dst.name + ".partial")    # a half-written file never carries the final name
+            # Same GDAL CreateCopy as gdal_translate, without needing the GDAL command-line tools.
+            raster_copy(str(src), str(partial), driver="GTiff", TILED="YES", BLOCKXSIZE=TILE_BLOCK_SIZE,
+                        BLOCKYSIZE=TILE_BLOCK_SIZE, COMPRESS=args.compress, PREDICTOR=TILE_PREDICTOR,
+                        BIGTIFF="IF_SAFER")
+            os.replace(partial, dst)
+            print("converted", dst.name)
     print("tiled files", len(list(TILED_DIR.glob("*.tif"))), "expected", len(sources))
 
 
