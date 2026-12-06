@@ -16,6 +16,7 @@
 - Định dạng: 4 band UInt16, nodata 0. Thứ tự band ánh xạ 1:1 giữa LR và HR (kiểm bằng tương quan); tên band chưa được xác nhận, band 4 giống NIR.
 - LR và HR của một cặp chụp **khác thời điểm**: tàu đến/đi, sóng, glint, mây.
 - Kiểm định: leave-one-scene-out, **fold chính F0330** (train 0727, 0802, 1002; val 0330). Ảnh test chỉ dùng trong `run.py`, không dùng cho thống kê, train hay chọn model.
+- Ký hiệu dùng trong code và báo cáo: **m1** = SwinIR-M fine-tune từ checkpoint ×3 (model nộp); **m2** = SwinIR-S train từ đầu (biến thể #3, không nộp); **F0330** = fold có val là cảnh 30/03 (tên fold = "F" + MMDD của cảnh val); **ALL** = train cả 4 cảnh, không có val; **SR'** = output model sau ghép tần số thấp.
 
 ## 3. Vấn đề dữ liệu và cách xử lý
 
@@ -81,7 +82,7 @@ Nhận xét:
   - Trên nước, cao tần của SR' tốt hơn bicubic (−12 / −3 / −1 / −2 %).
 - **16 khối val dùng khi train** (89 % nước) cho +0.30 dB, trong khi toàn cảnh (67 % nước) cho −0.32 dB. Chênh lệch chủ yếu do **thành phần lớp**. Val trong vòng train vì vậy không đại diện cho toàn cảnh.
 
-### 6.3 Nhật ký biến thể trên val duy nhất 0330 (theo thứ tự thời gian, không bỏ dòng nào)
+### 6.3 Nhật ký biến thể trên val duy nhất 0330 (theo thứ tự thời gian)
 
 | # | Biến thể | Quy tắc khai báo trước | Kết quả | Quyết định |
 |---|---|---|---|---|
@@ -124,23 +125,39 @@ Bản band 4 (xám) của mỗi crop: `outputs/samples/<id>_<rule>_b4.png`.
 ## 9. Inference
 
 ```bash
-cd super_resolution
-pip install -r requirements.txt          # Python 3.10, torch 2.5 + CUDA (bf16), rasterio, scipy, timm
-# tải weights (§11) vào super_resolution/weights/swinir-m_x6_v1_06-12.pth
-python run.py --input <thư mục LR .tif> --output <thư mục output>
-# tuỳ chọn: --weights <file.pth>; --bicubic (kiểm pipeline)
+# 1. Lấy code
+git clone <url repo> super_resolution && cd super_resolution
+
+# 2. Môi trường Python 3.10
+conda create -n satsr python=3.10 -y && conda activate satsr
+
+# 3. torch từ index wheel của PyTorch (bản đã dùng: 2.5.1 + CUDA 12.4)
+pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124
+#    máy không có GPU NVIDIA: --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+
+# 4. Weights: tải swinir-m_x6_v1_06-12.pth từ link ở §11, đặt vào weights/
+mkdir -p weights        # -> weights/swinir-m_x6_v1_06-12.pth
+
+# 5. Inference
+python run.py --input <thư mục ảnh 3m> --output <thư mục kết quả>
+# tuỳ chọn: --weights <file.pth> (mặc định weights/swinir-m_x6_v1_06-12.pth); --bicubic (kiểm pipeline, không cần weights)
 ```
 
+- Input: mọi `*.tif` trong `--input`, PlanetScope 4 band UInt16 (sai định dạng thì dừng).
 - Mỗi `<stem>.tif` cho ra `<output>/<stem>_sr.tif` (EPSG:32649) và `<output>/native/<stem>_sr_native.tif` (CRS gốc).
-- Ảnh test (50383 × 20954 px output) chạy khoảng 10 phút + reproject trên RTX 4060 Laptop 8 GB.
+- Ảnh test (50383 × 20954 px output) chạy khoảng 10 phút + reproject trên RTX 4060 Laptop 8 GB (bf16). Trên CPU chạy được (float32) nhưng chậm hơn nhiều và số có thể lệch rất nhỏ so với bản nộp.
+- Kết quả của chúng tôi trên ảnh test có sẵn để đối chiếu (link zip ở §11).
 
 ## 10. Train lại
 
-Thư mục `super_resolution`, dữ liệu gốc ở `/mnt/d/Test-CV/data/raw/` (`planet_3m/`, `skysat_0.5m/`). Đường dẫn cấu hình trong `satsr/data/config/general_configs.py`.
+Dữ liệu và checkpoint SwinIR ×3 nằm ở thư mục **cha** của repo: `../data/raw/` (`planet_3m/`, `skysat_0.5m/`), `../SwinIR/model_zoo/swinir/001_classicalSR_DF2K_s64w8_SwinIR-M_x3.pth`. Đường dẫn tính tương đối theo vị trí repo trong `satsr/data/config/general_configs.py` (`CODE_ROOT`, `PROJECT_ROOT`); `run.py` chỉ cần repo + weights.
+
+Checkpoint ×3: `mkdir -p ../SwinIR/model_zoo/swinir && wget -P ../SwinIR/model_zoo/swinir https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DF2K_s64w8_SwinIR-M_x3.pth`
 
 ```bash
 # 1. Mask thay đổi / mây (v2.1, k = 3) -> data/interim/masks_v21/
-python scripts/masks/make_masks.py --folder /mnt/d/Test-CV/data/raw --out /mnt/d/Test-CV/data/interim/masks_v21 --k 3
+python scripts/masks/make_masks.py --folder ../data/raw --out ../data/interim/masks_v21 --k 3
 # 2. Luồng dữ liệu (tiled, vùng, đăng ký, fit bức xạ, patch, fold, khối val) + bicubic baseline
 python -m scripts.run_dataset_flow --evaluate
 # 3. Train F0330 (khoảng 25 phút, RTX 4060 Laptop 8 GB)
@@ -149,6 +166,10 @@ python train.py --model m1 --fold F0330 --iters 2500 --micro-batch 4 --freeze-it
 python evaluate.py --weights runs/m1_f0330/<run_id>/final.pth --lfa --reference <bicubic run id>
 # 5. (Tuỳ chọn) model 4 cặp, khoảng 50 phút
 python train.py --model m1 --fold ALL --iters 5000 --micro-batch 4 --freeze-iters 5000
+# 6. Ảnh so sánh outputs/samples/ (crop chọn theo quy tắc, dùng SR native của bước 4)
+python -m scripts.make_samples --sr runs/sr_eval/<run id bước 4>/sr/<stem 0330>_identity_sr_native.tif
+# 7. Đóng gói weights cho run.py
+cp runs/m1_f0330/<run_id>/final.pth weights/swinir-m_x6_v1_06-12.pth
 ```
 
 `--drop-water` của `train.py` đặt trọng số sampler của patch nước bằng 0 (biến thể #5 ở §6.3).

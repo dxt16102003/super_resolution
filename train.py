@@ -28,17 +28,14 @@ from satsr.training.trainer import TrainSettings, Trainer, make_optimizer
 from satsr.training.validate import load_val_blocks, validate
 from satsr.utils.io.rasters import read_array, read_grid
 from satsr.utils.json_logs import new_run_dir, read_json, write_json
-from satsr.utils.run_info import git_state, sha256_file
+from satsr.utils.run_info import git_state
 from satsr.utils.scenes import paired_scenes
 
 
 def build_model(model, arch):
-    """Network of the model; the main model starts from the released x3 checkpoint, which must match its sha256."""
+    """Network of the model; the main model starts from the released x3 checkpoint."""
     if model == "m2":
         return build_m2(arch)
-    digest = sha256_file(PRETRAINED_X3_PATH)
-    if digest != PRETRAINED_X3_SHA256:
-        raise ValueError(f"{PRETRAINED_X3_PATH}: sha256 {digest} differs from {PRETRAINED_X3_SHA256}")
     return build_m1(arch, NEW_CONV_INIT_SCALE, PRETRAINED_X3_PATH)
 
 

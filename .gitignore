@@ -10,3 +10,5 @@ __pycache__/
 tests/
 
 outputs/test_sr/
+# x3 refinement experiment (not submitted)
+two_step/

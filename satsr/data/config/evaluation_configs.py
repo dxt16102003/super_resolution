@@ -1,5 +1,5 @@
 """Settings of tiled inference and of the validation metrics."""
-from satsr.data.config.general_configs import PROJECT_ROOT, RUNS_ROOT
+from satsr.data.config.general_configs import CODE_ROOT, RUNS_ROOT
 
 EVAL_RUNS_DIR = RUNS_ROOT / "bicubic_baseline"
 
@@ -39,7 +39,7 @@ C_SR_MIN_DELTA = 0.1
 
 # run.py: weights used without --weights; the submitted SR is the native output copied onto this CRS by cubic
 # resampling on a pixel-aligned grid, in blocks of this many output px read with this many source px of margin.
-RUN_WEIGHTS_PATH = PROJECT_ROOT / "super_resolution" / "weights" / "swinir-m_x6_v1_06-12.pth"
+RUN_WEIGHTS_PATH = CODE_ROOT / "weights" / "swinir-m_x6_v1_06-12.pth"
 SUBMIT_CRS = "EPSG:32649"
 REPROJECT_BLOCK = 2048
 REPROJECT_MARGIN = 8

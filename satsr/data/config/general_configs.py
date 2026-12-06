@@ -1,7 +1,9 @@
 """Settings shared by every step: folders, file naming, the paired scenes, sensor grid and the approved mask."""
 from pathlib import Path
 
-PROJECT_ROOT = Path("/mnt/d/Test-CV")
+# Repo folder (super_resolution) and its parent, which holds data/ and the SwinIR checkpoint for training.
+CODE_ROOT = Path(__file__).resolve().parents[3]
+PROJECT_ROOT = CODE_ROOT.parent
 DATA_ROOT = PROJECT_ROOT / "data"
 RAW_LR_DIR = DATA_ROOT / "raw" / "planet_3m"
 RAW_HR_DIR = DATA_ROOT / "raw" / "skysat_0.5m"
@@ -16,7 +18,7 @@ RADIOMETRY_PATH = PROCESSED_DIR / "radiometry.json"
 PATCHES_DIR = PROCESSED_DIR / "patches"
 FOLDS_DIR = PROCESSED_DIR / "folds"
 HR_HIST_DIR = PROCESSED_DIR / "hr_hist"
-RUNS_ROOT = PROJECT_ROOT / "super_resolution" / "runs"
+RUNS_ROOT = CODE_ROOT / "runs"
 PREPROCESS_RUNS_DIR = RUNS_ROOT / "preprocess"
 
 LR_SUFFIX = "_pss.tif"
