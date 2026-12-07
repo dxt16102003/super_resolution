@@ -55,7 +55,7 @@ Bảng dưới đây tóm tắt các vấn đề. Cách kiểm, cách xử lý v
 - HR hiển thị ở dạng (HR − b)/a. Ảnh màu dùng band 3-2-1 làm R-G-B; thứ tự này là giả định, như ở §7.
 - Vòng tròn vàng đánh dấu thành phần được chọn. Thành phần lớn hơn khung thì không có vòng tròn; khi đó màu mask chỉ vùng.
 
-### 3.1 Lưới toạ độ, CRS, định dạng file và nodata (dòng 1–4)
+### 3.1 Lưới toạ độ, CRS, định dạng file và nodata
 
 **Quan sát:**
 - CRS theo cảnh:
@@ -87,7 +87,7 @@ Bảng dưới đây tóm tắt các vấn đề. Cách kiểm, cách xử lý v
   - Ở output, pixel nodata của LR được đặt 0 trên cả 4 band, pixel hợp lệ được clip ≥ 1. Nhờ vậy giá trị 0 chỉ mang nghĩa nodata.
   - Ngưỡng 50 % được chọn vì ngưỡng 70 % làm mất nhiều patch đất: vùng thay đổi tập trung trên đất (hình 1).
 
-### 3.2 Thay đổi theo thời gian và mây chỉ có ở một ảnh (dòng 5)
+### 3.2 Thay đổi theo thời gian và mây chỉ có ở một ảnh
 
 **Quan sát:** tính trên pixel hợp lệ (mã khác 1) của lưới LR:
 - vùng thay đổi (mã 2) chiếm 6.9–21.5 %;
@@ -130,7 +130,7 @@ Hình 2, mỗi hàng là LR · HR · HR có tô mã 2 / 3 / 4:
 - Viền mây mỏng có thể còn sót.
 - Một số mái nhà ven biển ở 0330 bị gán là mây (quan sát bằng mắt). Các pixel này vẫn bị loại khỏi metric.
 
-### 3.3 Lệch vị trí (dòng 6)
+### 3.3 Lệch vị trí
 
 **Quan sát:**
 - Lệch chung của cả cảnh, đo bằng phase correlation trên ảnh z-score trung bình 4 band: (−0.05, +0.15), (+0.30, +0.45), (+0.15, +0.25), (+0.50, +0.60) px LR cho 0330 / 0727 / 0802 / 1002, tức tối đa 1.8 m.
@@ -185,7 +185,7 @@ Trên nước, 91.7 % patch chạm mép. Mặt nước gần như không có k�
 - Lệch đo lại sau mask không phải phép kiểm độc lập, vì mask được dựng từ chính phép so LR–HR.
 - Ước lượng lệch theo patch không dùng được để minh hoạ bằng ảnh. Cả hai lần chọn patch đất lệch nhiều nhất đều cho ước lượng không trùng khớp rõ khi xem biên HR chồng lên LR.
 
-### 3.4 Độ sáng LR–HR khác theo cảnh, và lần fit đầu của 1002 (dòng 7, 8)
+### 3.4 Độ sáng LR–HR khác theo cảnh, và lần fit đầu của 1002
 
 **Quan sát:**
 - Đường fit HR hạ về 3 m ≈ a·LR + b khác nhau theo cảnh và band:
@@ -243,7 +243,7 @@ Hình 6: patch đất 1002 bị cờ có tỉ số độ sáng trung bình cao n
 - Trên cảnh 0727 band 4, đám điểm đất nằm trên đường fit (quan sát bằng mắt trên hình 5).
 - PSNR-bc không bị ảnh hưởng, vì HR_t là biến đổi tuyến tính của HR.
 
-### 3.5 HR band 4 bằng giá trị sàn 1 (dòng 9)
+### 3.5 HR band 4 bằng giá trị sàn 1
 
 **Quan sát:**
 - Tính trên pixel dùng được thuộc vùng nước, lưới HR, HR band 4 = 1 ở 26.4 % (0330) và 22.9 % (1002); 0727 và 0802 gần 0 %.
@@ -268,7 +268,7 @@ Hình 7:
 **Giới hạn:**
 - Trên khối như hình 7, HR là hằng số nên PSNR-bc của riêng patch đó không xác định được. Metric chính tính trên toàn cảnh nên không gặp trường hợp này.
 
-### 3.6 Bản đồ vùng nước / đất / tàu (dòng 10)
+### 3.6 Bản đồ vùng nước / đất / tàu
 
 **Cách tạo:**
 - Ngưỡng Otsu trên LR band 4 của từng cảnh, sau đó mở / đóng hình thái 3 × 3.
@@ -299,7 +299,7 @@ Bản đồ vùng không dùng trong loss hay trong metric chính.
 - Mây trên biển có thể bị gán là đất (quan sát bằng mắt).
 - Tàu lớn hơn 500 px LR hoặc chạm cầu cảng không được gán là tàu.
 
-### 3.7 Metadata còn thiếu và cặp 0330 (dòng 11)
+### 3.7 Metadata còn thiếu và cặp 0330
 
 - **Metadata:**
   - File không ghi mức xử lý (DN, TOA hay phản xạ bề mặt), hệ số scale, giờ chụp hay tên band.
