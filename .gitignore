@@ -12,3 +12,6 @@ tests/
 outputs/test_sr/
 # x3 refinement experiment (not submitted)
 two_step/
+
+# README data-issue figure script (local only; its PNGs in outputs/data_issues/ are tracked)
+scripts/make_data_figures.py
