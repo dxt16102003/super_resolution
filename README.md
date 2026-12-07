@@ -452,9 +452,11 @@ Model nộp được train như sau.
 
 ## 6. Kết quả
 
-### 6.1 Bảng chính (F0330, toàn cảnh 0330, g identity, HR dịch +D)
+### 6.1 Bảng chính
 
-TB là trung bình 4 band. cPSNR theo định nghĩa của PROBA-V: bỏ chênh lệch độ sáng trung bình theo band và tìm độ dịch tốt nhất trong ±3 px HR. PSNR thô không hiệu chỉnh độ sáng.
+Model F0330, chấm trên toàn cảnh 0330, g identity. Mọi metric dùng HR đã dịch +D, trừ cPSNR.
+
+TB là trung bình 4 band. cPSNR làm theo cách tính của cuộc thi PROBA-V ([Märtens et al., 2019](https://arxiv.org/abs/1907.01821)): với mỗi độ dịch trong ±3 px HR, trừ chênh lệch độ sáng trung bình (HR − output) theo từng band rồi tính PSNR, sau đó lấy độ dịch cho PSNR trung bình 4 band cao nhất. Khác bản gốc ở hai điểm: một độ dịch chung cho 4 band, và HR chưa dịch +D vì cPSNR tự dò độ dịch. Với bicubic, PSNR gần như không đổi khi dịch trong ±3 px vì ảnh bicubic mờ, nên độ dịch mà cPSNR chọn cho bicubic không cho biết vị trí thật của ảnh. PSNR thô không hiệu chỉnh độ sáng.
 
 | Phương pháp | PSNR-bc b1 / b2 / b3 / b4 | PSNR-bc TB | Δ so với bicubic [CI 95 %] | SSIM TB | cPSNR TB | PSNR thô TB |
 |---|---|---|---|---|---|---|
@@ -495,32 +497,64 @@ Các phân tích này dùng để tìm chỗ SR' còn thua, không thay cho metr
 
 ## 7. Ảnh so sánh (`outputs/samples/`)
 
-Các crop được chọn theo quy tắc đặt trước khi có kết quả SR (cột "Quy tắc"); toạ độ ở `outputs/samples/crops.csv`. Mỗi crop 256 × 256 px HR (128 m), xếp theo thứ tự LR 3 m (phóng ×6 bằng nearest) · Bicubic · SR' · HR 0.5 m.
+Các crop được chọn theo quy tắc đặt trước khi có kết quả SR; toạ độ ở `outputs/samples/crops.csv`. Mỗi crop 256 × 256 px HR (128 m) trên cảnh 0330, gồm 4 panel từ trái sang phải: LR 3 m (phóng ×6 bằng nearest) · Bicubic · ảnh SR · HR 0.5 m. "Ảnh SR" trong mục này là output của model F0330 sau bước ghép tần số thấp với bicubic (§4.4), tức đúng dạng output nộp.
 
+Ảnh đầy đủ:
+- Các crop được cắt từ ảnh SR toàn cảnh 0330 (g identity, CRS gốc): `runs/sr_eval/lfa_20261205_124735/sr/port_20250330_062546_ssc10_u0001_20250330_025820_23_250d_identity_sr_native.tif` (562 MB). Thư mục `runs/` không lên git; file này tạo lại bằng bước 4 ở §10.
+- Ảnh SR toàn cảnh của ảnh test nằm ở `outputs/test_sr/` (bản EPSG:32649) và `outputs/test_sr/native/` (CRS gốc); không lên git, link tải ở §11.
+
+Cách hiển thị:
 - HR hiển thị ở dạng (HR − b)/a để cùng mức độ sáng với LR.
-- Mỗi hàng dùng chung một stretch p2–p98 tính trên cả 4 panel; stretch chỉ ảnh hưởng hiển thị. Quy tắc ban đầu lấy stretch từ HR, nhưng trên mặt nước HR chỉ dao động vài DN nên các panel khác bị bão hoà, vì vậy đã đổi sang stretch chung.
+- 4 panel của mỗi ảnh dùng chung một stretch p2–p98 tính trên cả 4 panel; stretch chỉ ảnh hưởng hiển thị. Quy tắc ban đầu lấy stretch từ HR, nhưng trên mặt nước HR chỉ dao động vài DN nên các panel khác bị bão hoà, vì vậy đã đổi sang stretch chung.
 - Ảnh màu dùng band 3-2-1 làm R-G-B. Thứ tự này là giả định, vì tên band chưa được xác nhận.
 
-| Crop | Quy tắc | Δ PSNR-bc của crop (SR' − bicubic) | Nhận xét |
-|---|---|---|---|
-| ![](outputs/samples/1_ship_rgb.png) | Tàu lớn nhất, trong vùng không đổi | +0.93 | Vật thể sáng và cầu nối: mép trong SR' gọn hơn bicubic và hình khối gần HR hơn. SR' không dựng lại cấu trúc bên trong vật thể mà HR thấy được, vì ở tỉ lệ ×6 LR không chứa đủ thông tin cho các chi tiết này |
-| ![](outputs/samples/2_land_rgb.png) | Đất có năng lượng gradient HR cao nhất | −0.22 | Bề mặt nhiều kết cấu nhỏ: SR' tăng tương phản các mảng, nhưng vị trí mảng không trùng với các đốm trong HR nên bị trừ điểm. Đây là kiểu lỗi chính của model (tần số cao trên đất, §6.2) |
-| ![](outputs/samples/3_water_rgb.png) | Nước, năng lượng gradient ở mức trung vị | +0.00 | Mặt nước: HR gần như phẳng (band 4 phần lớn ở giá trị sàn 1). LR và bicubic mang kết cấu nhiễu của LR. SR' giữ kết cấu này và thêm một lưới sọc mảnh, đều; đây là artifact bàn cờ của tầng PixelShuffle mới, thấy rõ hơn ở bản band 4. Biên độ nhỏ nên điểm gần bằng bicubic |
-| ![](outputs/samples/4_failure_rgb.png) | Δ âm nhất (chọn theo điểm SR, chỉ để minh hoạ hạn chế) | −0.59 | Mép cầu cảng: SR' cho mép sắc hơn, nhưng vị trí mép và vật trên cầu khác HR (lệch cục bộ còn lại hoặc thay đổi theo thời gian). Khi vị trí lệch, ảnh sắc bị trừ điểm nhiều hơn ảnh mờ |
+Δ dưới mỗi ảnh là PSNR-bc của ảnh SR trừ PSNR-bc của bicubic, tính riêng trên crop đó.
+
+### 7.1 Tàu
+
+![](outputs/samples/1_ship_rgb.png)
+
+- Quy tắc chọn: tàu lớn nhất, nằm trong vùng không đổi.
+- Δ PSNR-bc: +0.93 dB.
+- Nhận xét: vật thể sáng và cầu nối. Mép trong ảnh SR gọn hơn bicubic và hình khối gần HR hơn. Ảnh SR không dựng lại cấu trúc bên trong vật thể mà HR thấy được, vì ở tỉ lệ ×6 LR không chứa đủ thông tin cho các chi tiết này.
+
+### 7.2 Đất
+
+![](outputs/samples/2_land_rgb.png)
+
+- Quy tắc chọn: vùng đất có năng lượng gradient HR cao nhất.
+- Δ PSNR-bc: −0.22 dB.
+- Nhận xét: bề mặt nhiều kết cấu nhỏ. Ảnh SR tăng tương phản các mảng, nhưng vị trí mảng không trùng với các đốm trong HR nên bị trừ điểm. Đây là kiểu lỗi chính của model (tần số cao trên đất, §6.2).
+
+### 7.3 Nước
+
+![](outputs/samples/3_water_rgb.png)
+
+- Quy tắc chọn: vùng nước có năng lượng gradient ở mức trung vị.
+- Δ PSNR-bc: +0.00 dB.
+- Nhận xét: HR gần như phẳng (band 4 phần lớn ở giá trị sàn 1). LR và bicubic mang kết cấu nhiễu của LR. Ảnh SR giữ kết cấu này và thêm một lưới sọc mảnh, đều; đây là artifact bàn cờ của tầng PixelShuffle mới, thấy rõ hơn ở bản band 4. Biên độ nhỏ nên điểm gần bằng bicubic.
+
+### 7.4 Crop có Δ âm nhất
+
+![](outputs/samples/4_failure_rgb.png)
+
+- Quy tắc chọn: crop có Δ âm nhất. Crop này chọn theo điểm của ảnh SR, chỉ để minh hoạ hạn chế.
+- Δ PSNR-bc: −0.59 dB.
+- Nhận xét: mép cầu cảng. Ảnh SR cho mép sắc hơn, nhưng vị trí mép và vật trên cầu khác HR (lệch cục bộ còn lại hoặc thay đổi theo thời gian). Khi vị trí lệch, ảnh sắc bị trừ điểm nhiều hơn ảnh mờ.
 
 Bản band 4 (ảnh xám) của mỗi crop: `outputs/samples/<id>_<rule>_b4.png`.
 
 ## 8. Hạn chế
 
-- Trên 0330, SR' không vượt bicubic theo PSNR-bc. Các phân tích ở §6.2 và §7 cho thấy:
-  - chi tiết tần số cao model tạo ra trên đất không trùng với chi tiết trong HR;
-  - cặp 0330 có nhiều lệch cục bộ và thay đổi theo thời gian nhất trong 4 cặp;
-  - SwinIR classical không cộng trực tiếp ảnh LR phóng to vào output, nên model phải tự tạo lại mức độ sáng. Bước ghép tần số thấp xử lý phần này.
+- Trên 0330, SR' không vượt bicubic theo PSNR-bc. Các điểm đã đo được:
+  - chi tiết tần số cao model tạo ra trên đất không trùng với chi tiết trong HR (§6.2, §7.2);
+  - cặp 0330 có nhiều lệch cục bộ và thay đổi theo thời gian nhất trong 4 cặp (§3.7);
+  - SwinIR classical không cộng trực tiếp ảnh LR phóng to vào output, nên model phải tự tạo lại mức độ sáng. Bước ghép tần số thấp thay phần này bằng tần số thấp của bicubic (§4.4).
 - Chỉ có một cảnh kiểm định. Các lựa chọn đều dựa trên 0330 và chưa có kiểm định độc lập.
 - Lưới 0.5 m không đồng nghĩa với độ phân giải hiệu dụng 0.5 m.
-- Trên vùng phẳng như mặt nước, output có lưới sọc đều từ tầng PixelShuffle mới (chỉ train 2500 iter, body đóng băng). Biên độ nhỏ nhưng thấy được khi tăng tương phản (crop 3).
-- Ảnh test được reproject (cubic) từ EPSG:32650 sang EPSG:32649 nên bị nội suy thêm một lần; bản CRS gốc giữ ở `native/`.
-- Bản đồ vùng nước, đất, tàu chỉ là xấp xỉ (§3).
+- Trên vùng phẳng như mặt nước, output có lưới sọc đều từ tầng PixelShuffle mới (chỉ train 2500 iter, body đóng băng). Biên độ nhỏ nhưng thấy được khi tăng tương phản (§7.3).
+- Ảnh test được reproject (cubic) từ EPSG:32650 sang EPSG:32649 nên bị nội suy thêm một lần. Khung ảnh nộp cũng lớn hơn và có góc nodata. Bản CRS gốc giữ ở `outputs/test_sr/native/`.
+- Bản đồ vùng nước, đất, tàu chỉ là xấp xỉ (§3.6).
 
 ## 9. Inference
 
