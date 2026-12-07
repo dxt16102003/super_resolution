@@ -372,9 +372,9 @@ flowchart LR
   UP3 --> UP2["conv 64 → 256<br/>+ PixelShuffle ×2"]
   UP2 --> CL["conv_last<br/>64 → 4 kênh"]
   CL --> OUT["SR 4 band<br/>384 × 384"]
-  classDef frozen fill:#d9d9d9,stroke:#555
-  classDef adapted fill:#9ecae1,stroke:#08519c
-  classDef new fill:#fdae6b,stroke:#a63603
+  classDef frozen fill:#d9d9d9,stroke:#555,color:#000
+  classDef adapted fill:#9ecae1,stroke:#08519c,color:#000
+  classDef new fill:#fdae6b,stroke:#a63603,color:#000
   class BODY,PRE,UP3 frozen
   class CF adapted
   class UP2,CL new
