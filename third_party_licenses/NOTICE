@@ -9,3 +9,9 @@ satsr/archs/network_swinir.py
             project live in satsr/archs/swinir_arch.py.
   Note:     this file is exempt from the project rules "no unused functions" and the comment style rules, so it
             can stay identical to the upstream file (checked by tests/test_archs.py).
+
+outputs/method/swinir_architecture_original.png
+  Source:   https://github.com/JingyunLiang/SwinIR, file figs/SwinIR_archi.png
+  Commit:   6545850fbf8df298df73d81f3e8cba638787c8bd
+  License:  Apache License 2.0 (third_party_licenses/SwinIR_LICENSE)
+  Status:   copied unchanged; shown in README section 4 with attribution.

@@ -8,13 +8,13 @@ Ký hiệu dùng trong code và trong README:
 | m2 | SwinIR-S train từ đầu (biến thể #3 ở §6.3), không nộp |
 | F0330 | Lượt chia lấy cảnh 30/03 làm kiểm định và train trên 3 cảnh còn lại. Tên gồm chữ "F" và tháng, ngày (MMDD) của cảnh kiểm định |
 | ALL | Train trên cả 4 cảnh, không có cảnh kiểm định |
-| SR' | Output của model sau bước ghép tần số thấp với bicubic (§4) |
+| SR' | Output của model sau bước ghép tần số thấp với bicubic (§4.4) |
 | PSNR-bc | PSNR tính sau khi hiệu chỉnh độ sáng tuyến tính theo từng band (§5) |
 
 ## 1. Tổng quan
 
 - Pipeline gồm chuẩn bị dữ liệu, train và inference. Input là GeoTIFF PlanetScope 3 m (4 band, UInt16), output là ảnh trên lưới 0.5 m.
-- Model là SwinIR-M ([Liang et al., 2021](https://arxiv.org/abs/2108.10257); code và checkpoint gốc: https://github.com/JingyunLiang/SwinIR), khởi tạo từ checkpoint classical SR ×3 train trên DF2K. Lớp đầu vào được đổi sang 4 kênh và đầu upsample được nối thêm một tầng ×2 để thành ×6. Model được train trên các cặp LR–HR đã căn chỉnh vị trí và đưa về cùng mức độ sáng. Khi inference, phần tần số thấp của mỗi tile được lấy từ ảnh bicubic (§4).
+- Model là SwinIR-M ([Liang et al., 2021](https://arxiv.org/abs/2108.10257); code và checkpoint gốc: https://github.com/JingyunLiang/SwinIR), khởi tạo từ checkpoint classical SR ×3 train trên DF2K. Lớp đầu vào được đổi sang 4 kênh và đầu upsample được nối thêm một tầng ×2 để thành ×6. Model được train trên các cặp LR–HR đã căn chỉnh vị trí và đưa về cùng mức độ sáng. Khi inference, phần tần số thấp của mỗi tile được lấy từ ảnh bicubic (§4.4).
 - Kết quả chính: trên cảnh kiểm định 0330, model nộp không vượt bicubic.
   - PSNR-bc của SR' thấp hơn bicubic 0.074 dB, khoảng tin cậy (CI) 95 % là [−0.122, −0.024].
   - Ngưỡng "SR > bicubic" (Δ ≥ 0.1 dB và cận dưới CI > 0) được đặt trước khi đánh giá và không đạt.
@@ -313,20 +313,117 @@ Bản đồ vùng không dùng trong loss hay trong metric chính.
 
 ## 4. Phương pháp
 
-1. **Chuẩn bị dữ liệu** (`scripts/run_dataset_flow.py`), theo thứ tự: chuyển HR sang dạng tiled; tạo bản đồ vùng; tính độ dịch chung của mỗi cảnh rồi kiểm lại trên từng patch; fit độ sáng; cắt patch 64 px LR / 384 px HR; chia lượt kiểm định và gán trọng số lấy mẫu (nước, đất, hỗn hợp, mỗi loại 1/3); cắt các khối kiểm định cố định.
-2. **Model:** SwinIR-M bản classical SR. File `network_swinir.py` lấy từ repo gốc (nguồn và license ở `third_party_licenses/`), `in_chans = 4`. Model được khởi tạo từ checkpoint `001_classicalSR_DF2K_s64w8_SwinIR-M_x3.pth`:
-   - `conv_first` của 4 kênh mới dùng trung bình trọng số của 3 kênh RGB;
-   - đầu upsample giữ tầng conv + PixelShuffle ×3 đã train sẵn và nối thêm một tầng conv + PixelShuffle ×2 mới;
-   - `conv_last` được khởi tạo mới.
-3. **Train** (công thức của model nộp):
-   - 2500 iter, batch 8 (micro-batch 4, cộng dồn gradient 2 lần).
-   - Body đóng băng suốt quá trình train; chỉ `conv_first`, đầu ×6 và `conv_last` được cập nhật.
-   - Adam (β = 0.9, 0.99), lr 2e-4, lịch cosine, bf16. Trọng số trung bình trượt (EMA) với hệ số 0.999. Model nộp là checkpoint cuối, không chọn theo điểm kiểm định.
-   - Loss L1 có mask, cho phép lệch ±3 px HR. Augment bằng lật và xoay 90°.
-   - Số iter 2500 lấy từ điểm kiểm định cao nhất của một lần train dài hơn (biến thể #1 ở §6.3), nên số liệu trên F0330 có thể cao hơn kết quả trên một cảnh mới.
-4. **Inference** (`run.py`): ảnh được chia thành tile 128 px LR, chồng nhau 16 px, ghép lại bằng trọng số giảm tuyến tính ở vùng chồng.
-   - Ghép tần số thấp với bicubic trên từng tile: SR' = SR + L(bicubic − SR). L lấy trung bình theo ô 6 × 6 px HR, làm mịn bằng Gaussian σ = 2.5 px LR rồi phóng bicubic ×6. σ = 2.5 là độ mờ thêm lớn nhất của LR so với HR, đo trên 3 cảnh train. SR' lấy phần tần số thấp từ bicubic và phần tần số cao từ model.
-   - Sau đó các tile được ghép lại, áp g, làm tròn, clip về [1, 65535] và đặt nodata = 0. Bản CRS gốc được ghi trước, rồi reproject sang EPSG:32649.
+### 4.1 Chuẩn bị dữ liệu (`scripts/run_dataset_flow.py`)
+
+Các bước chạy theo thứ tự sau. Lý do của từng bước nằm ở §3.
+
+1. **Chuyển HR sang dạng tiled:** GeoTIFF tile 512, nén ZSTD, giá trị pixel giữ nguyên (§3.1).
+2. **Tạo bản đồ vùng** nước / đất / tàu trên LR của từng cảnh (§3.6).
+3. **Tính độ dịch chung** của mỗi cảnh, rồi ước lượng lệch riêng trên từng patch để bỏ patch lệch rõ (§3.3).
+4. **Fit độ sáng** a, b theo cảnh và band; target là HR_t = (HR − b)/a (§3.4).
+5. **Cắt patch:**
+   - Lưới patch LR 64 × 64 px, bước 32 px. Cửa sổ HR tương ứng có 384 × 384 px, đặt theo toạ độ cộng độ dịch chung.
+   - Patch được giữ khi có ≥ 50 % pixel mask mã 0.
+   - Mỗi patch được gán một lớp theo tỉ lệ nước trên bản đồ vùng: "nước" khi > 90 %, "đất" khi < 10 %, còn lại là "hỗn hợp".
+6. **Chia lượt kiểm định:**
+   - Mỗi lượt chia giữ lại một cảnh làm kiểm định. Thống kê chuẩn hoá chỉ tính trên các cảnh train của lượt đó. Input và target được chuẩn hoá thành x / s_b − μ_b, với s_b là phân vị 99.5 của pixel LR dùng được.
+   - Mỗi lớp nhận 1/3 tổng trọng số lấy mẫu. Ở lượt chia F0330, 11 469 patch train gồm 5569 patch nước, 3413 patch đất và 2487 patch hỗn hợp. Nếu lấy mẫu đều, patch nước sẽ chiếm 49 % số lần lấy.
+7. **Cắt khối kiểm định cố định:** 16 khối 256 × 256 px LR của cảnh kiểm định, chỉ dùng để theo dõi trong lúc train.
+
+![](outputs/data_issues/10_patch_examples.png)
+
+Hình 9: hai patch train cho mỗi lớp (đất, hỗn hợp, nước), rút ngẫu nhiên với seed cố định từ 11 469 patch của lượt chia F0330. Mỗi cặp gồm LR 64 × 64 px (phóng ×6 bằng nearest để cùng kích thước) và target HR_t 384 × 384 px. Hai ảnh của một cặp dùng chung một stretch. Tỉ lệ nước ghi trên mỗi patch tính cả tàu.
+
+Quan sát bằng mắt:
+- **Đất (0802):** bồn dầu, mái nhà và đường trong LR là các khối mờ, có kích thước vài pixel LR. HR cho thấy mép rõ và chi tiết bên trong. Đây là phần model phải dựng lại.
+- **Hỗn hợp (0727):** mép bờ và mái xanh có ở cả hai ảnh. Patch thứ hai có một dải nodata ở mép phải.
+- **Nước (0727):** HR có tàu và vệt sóng sau tàu mà LR không có, hoặc có ở vị trí khác. Đây là thay đổi theo thời gian (§3.2). Các vùng này có bị mask loại hay không thì chưa đối chiếu trên hình. Mặt nước của HR có nhiễu hạt màu, còn LR thì mịn hơn.
+
+### 4.2 Model
+
+**Model gốc.** SwinIR ([Liang et al., 2021](https://arxiv.org/abs/2108.10257); code và checkpoint: https://github.com/JingyunLiang/SwinIR) gồm ba phần:
+- **Trích đặc trưng nông:** một lớp conv 3 × 3, gọi là `conv_first`. Lớp này biến ảnh input thành 180 kênh đặc trưng.
+- **Trích đặc trưng sâu:** 6 khối residual Swin Transformer (RSTB), mỗi khối có 6 lớp Swin Transformer (STL). Mỗi STL tính self-attention trong cửa sổ 8 × 8 px. Sau 6 khối có một conv, và đầu ra được cộng với đặc trưng nông (kết nối tắt).
+- **Dựng ảnh độ phân giải cao (bản classical SR):**
+  - conv 180 → 64 kênh, rồi LeakyReLU;
+  - conv 64 → 9 × 64 kênh, rồi PixelShuffle ×3. PixelShuffle xếp mỗi nhóm 9 kênh của một pixel thành một khối 3 × 3 pixel, nên ảnh lớn gấp 3 mỗi chiều;
+  - `conv_last`: conv 64 → 3 kênh, cho ảnh RGB output.
+
+![](outputs/method/swinir_architecture_original.png)
+
+Hình 10: kiến trúc SwinIR, lấy từ repo gốc (`figs/SwinIR_archi.png`, Apache License 2.0, xem `third_party_licenses/`).
+
+**Checkpoint dùng để khởi tạo.** File `001_classicalSR_DF2K_s64w8_SwinIR-M_x3.pth` do tác giả SwinIR công bố:
+- Bài toán: classical SR ×3, tức ảnh LR được tạo bằng cách thu nhỏ ảnh HR bằng bicubic.
+- Dữ liệu: ảnh RGB tự nhiên của DF2K, gồm DIV2K (800 ảnh) và Flickr2K (2650 ảnh).
+- Patch LR 64 × 64 px ("s64"), cửa sổ attention 8 × 8 ("w8"). Bản M có 180 kênh đặc trưng, 6 RSTB × 6 STL, 6 head attention.
+- Theo file cấu hình train của tác giả ([KAIR, `train_swinir_sr_classical.json`](https://github.com/cszn/KAIR/blob/master/options/swinir/train_swinir_sr_classical.json)): loss L1, Adam lr 2e-4, batch 32, trọng số trung bình trượt hệ số 0.999. Model ×3 được fine-tune từ model ×2.
+
+Dữ liệu này khác dữ liệu của bài theo ba điểm: ảnh RGB tự nhiên thay vì 4 band vệ tinh; LR tạo bằng bicubic thay vì chụp bằng cảm biến khác; tỉ lệ ×3 thay vì ×6. Vì vậy model được chỉnh như sau.
+
+**Thay đổi cho bài này** (`satsr/archs/swinir_arch.py`; file `network_swinir.py` chép nguyên từ repo gốc):
+
+```mermaid
+flowchart LR
+  IN["LR 4 band<br/>64 × 64"] --> CF["conv_first 3×3<br/>4 → 180 kênh"]
+  CF --> BODY["6 RSTB + conv<br/>+ kết nối tắt"]
+  BODY --> PRE["conv 180 → 64<br/>+ LeakyReLU"]
+  PRE --> UP3["conv 64 → 576<br/>+ PixelShuffle ×3"]
+  UP3 --> UP2["conv 64 → 256<br/>+ PixelShuffle ×2"]
+  UP2 --> CL["conv_last<br/>64 → 4 kênh"]
+  CL --> OUT["SR 4 band<br/>384 × 384"]
+  classDef frozen fill:#d9d9d9,stroke:#555
+  classDef adapted fill:#9ecae1,stroke:#08519c
+  classDef new fill:#fdae6b,stroke:#a63603
+  class BODY,PRE,UP3 frozen
+  class CF adapted
+  class UP2,CL new
+```
+
+Màu trong sơ đồ: xám là lớp lấy nguyên từ checkpoint và đóng băng khi train; xanh là lớp khởi tạo từ checkpoint nhưng đổi số kênh và được train; cam là lớp mới và được train.
+
+1. **`conv_first` (xanh):**
+   - Ở model gốc, lớp này nhận 3 kênh RGB, trọng số có kích thước 180 × 3 × 3 × 3. Ảnh của bài có 4 band, nên trọng số cần kích thước 180 × 4 × 3 × 3 và không nạp thẳng được.
+   - Kernel của mỗi band mới được đặt bằng trung bình 3 kernel R, G, B, nhân 3/4. Với cách này, khi 4 band có cùng giá trị (một ảnh xám), tổng đáp ứng của 4 kernel mới bằng tổng đáp ứng của 3 kernel RGB gốc với ảnh xám đó.
+   - Nhờ vậy phần body đã train sẵn nhận đặc trưng cùng thang giá trị như lúc train trên DF2K, thay vì nhận đặc trưng ngẫu nhiên.
+2. **Đầu ×6 (xám + cam):**
+   - Checkpoint chỉ có tầng ×3. Tầng conv + PixelShuffle ×3 được giữ nguyên.
+   - Sau đó nối thêm một tầng mới: conv 64 → 256 kênh, rồi PixelShuffle ×2. Tổng tỉ lệ là 3 × 2 = 6.
+   - Conv mới được khởi tạo ngẫu nhiên (Kaiming normal) nhân 0.1, bias 0, để lúc đầu tầng mới chỉ làm thay đổi nhỏ.
+   - Cách khác là bỏ tầng ×3 và dựng một tầng ×6 mới hoàn toàn. Cách này không dùng được phần dựng ảnh đã train sẵn.
+3. **`conv_last` (cam):** ở model gốc, lớp này ra 3 kênh RGB; bài này cần 4 band, nên kích thước trọng số khác. Vì vậy lớp được khởi tạo mới (khởi tạo mặc định của PyTorch) và được train.
+
+Số tham số được train là 156 680: `conv_first` 6660, conv ×2 mới 147 712, `conv_last` 2308. Các lớp còn lại giữ nguyên trọng số của checkpoint.
+
+### 4.3 Train (công thức của model nộp)
+
+- **Số bước và batch:**
+  - Train 2500 bước cập nhật trọng số; mỗi bước dùng 8 patch.
+  - GPU 8 GB không chứa đủ 8 patch một lần, nên mỗi bước chạy 2 lượt × 4 patch và cộng dồn gradient trước khi cập nhật. Kết quả tương đương batch 8.
+- **Phần được train:** chỉ 3 lớp cam / xanh ở §4.2 được cập nhật, trong suốt quá trình train. Body và tầng ×3 bị đóng băng.
+  - Trong một lần train dài hơn có mở body (biến thể #1 ở §6.3), điểm kiểm định tăng tới iter 2500 rồi giảm dưới bicubic.
+  - Số 2500 bước lấy từ điểm cao nhất của lần train đó. Vì vậy số liệu trên F0330 có thể cao hơn kết quả trên một cảnh mới.
+- **Optimizer:** Adam (β = 0.9, 0.99), lr bắt đầu 2e-4 rồi giảm theo đường cosine về 0 ở bước cuối.
+- **Tính toán:** lượt forward trên GPU dùng số thực 16 bit dạng bfloat16 (bf16) để nhanh hơn và tốn ít bộ nhớ hơn; loss và trọng số giữ ở float32.
+- **Trọng số trung bình trượt (EMA):** ngoài trọng số đang train, một bản trung bình được cập nhật sau mỗi bước theo w_ema ← 0.999 · w_ema + 0.001 · w. Bản này dao động ít hơn giữa các bước. Đánh giá và file nộp đều dùng bản EMA ở bước cuối; checkpoint không được chọn theo điểm kiểm định.
+- **Loss:**
+  - L1 giữa output và target HR_t, cả hai ở dạng đã chuẩn hoá, chỉ tính trên pixel mask mã 0.
+  - Loss được tính ở mọi độ dịch trong ±3 px HR và lấy giá trị nhỏ nhất; ưu tiên độ dịch (0, 0) khi loss tại đó không quá 5 % so với loss nhỏ nhất (§3.3).
+- **Augment:** mỗi patch được xoay 0 / 90 / 180 / 270° và có thể lật ngang (8 tổ hợp). Phép biến đổi áp như nhau cho LR, HR và mask.
+
+### 4.4 Inference (`run.py`)
+
+1. **Chia tile:** ảnh LR được chia thành tile 128 × 128 px, hai tile cạnh nhau chồng nhau 16 px. Model chạy trên từng tile.
+2. **Ghép tần số thấp với bicubic** trên từng tile, theo công thức SR' = SR + L(bicubic − SR):
+   - L là phép lọc lấy phần tần số thấp: lấy trung bình theo ô 6 × 6 px HR (tức một pixel LR), làm mịn bằng Gaussian σ = 2.5 px LR, rồi phóng bicubic ×6 về lưới HR.
+   - Kết quả: phần tần số thấp (mức độ sáng, cấu trúc lớn) của SR' lấy từ bicubic, còn phần tần số cao (chi tiết nhỏ) lấy từ model.
+   - σ = 2.5 px LR là độ mờ thêm lớn nhất của LR so với HR, đo trên 3 cảnh train (§3.2, bước 1 của mask).
+   - Lý do: SwinIR classical không cộng ảnh LR phóng to vào output, nên model phải tự dựng lại mức độ sáng. Trên nước, model nâng band 4 khoảng +226 DN (§6.1). Bước ghép thay phần này bằng tần số thấp của bicubic; điều kiện giữ bước ghép được đặt trước khi chạy (§6.3, #4).
+3. **Ghép tile:** trong vùng chồng, trọng số của mỗi tile tăng tuyến tính từ mép vào trong, nên không có đường nối giữa các tile.
+4. **Ghi file:**
+   - Áp hàm chuyển độ sáng g. Với model nộp, g = identity, tức output giữ mức độ sáng của LR.
+   - Làm tròn, clip về [1, 65535], đặt nodata = 0 ở pixel nodata của LR.
+   - Ghi bản CRS gốc trước, rồi reproject sang EPSG:32649 (§3.1).
 
 ## 5. Cách đánh giá
 
@@ -359,7 +456,7 @@ Các phân tích này dùng để tìm chỗ SR' còn thua, không thay cho metr
 - **Theo lớp** (mỗi lớp fit tuyến tính riêng, số theo band 1 / 2 / 3 / 4):
   - SR' gần bằng bicubic: trên nước −0.06 / −0.05 / −0.16 / −0.08 dB, trên đất −0.04 / +0.02 / −0.03 / −0.00 dB.
   - SR thô cao hơn bicubic trên nước ở b1 và b3 (+1.3 / +0.9 dB). Phần chênh này nằm ở tần số thấp (mức độ sáng và cấu trúc lớn học từ target), không nằm ở chi tiết tần số cao. Bước ghép thay phần này bằng tần số thấp của bicubic nên SR' không còn chênh lệch đó.
-- **Theo tần số** (sai số sau hiệu chỉnh tuyến tính, tách bằng cùng phép lọc L ở §4):
+- **Theo tần số** (sai số sau hiệu chỉnh tuyến tính, tách bằng cùng phép lọc L ở §4.4):
   - Phần SR' còn thua nằm ở tần số cao trên đất: MSE tần số cao của SR' cao hơn bicubic +2.8 / +2.4 / +4.0 / +1.5 %.
   - Trên nước, MSE tần số cao của SR' thấp hơn bicubic (−12 / −3 / −1 / −2 %).
 - **Khối kiểm định trong lúc train:** 16 khối dùng khi train (89 % là nước) cho SR thô +0.30 dB so với bicubic, còn toàn cảnh (67 % là nước) cho −0.32 dB. Hai vùng đo khác nhau chủ yếu ở tỉ lệ nước và đất, nên điểm kiểm định trong lúc train không đại diện cho toàn cảnh.
