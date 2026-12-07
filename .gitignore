@@ -15,3 +15,5 @@ two_step/
 
 # README data-issue figure script (local only; its PNGs in outputs/data_issues/ are tracked)
 scripts/make_data_figures.py
+outputs/data_issues/regions.csv
+outputs/data_issues/figures.json
