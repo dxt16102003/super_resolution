@@ -19,7 +19,8 @@ Ký hiệu dùng trong code và trong README:
   - PSNR-bc của SR' thấp hơn bicubic 0.074 dB, khoảng tin cậy (CI) 95 % là [−0.122, −0.024].
   - Ngưỡng "SR > bicubic" (Δ ≥ 0.1 dB và cận dưới CI > 0) được đặt trước khi đánh giá và không đạt.
   - Các biến thể đã thử nằm ở §6.3.
-- Ảnh SR của cảnh test: `outputs/test_sr/port_20260120_070809_ssc10_u0001_20260120_033555_04_24bd_pss_sr.tif` (EPSG:32649, 0.5 m, UInt16, 4 band); file zip tải theo link ở §11.
+- Ảnh SR của cảnh test: `outputs/test_sr/port_20260120_070809_ssc10_u0001_20260120_033555_04_24bd_pss_sr.tif` (EPSG:32649, 0.5 m, UInt16, 4 band).
+- Ảnh SR của cảnh test và checkpoint model nộp: https://drive.google.com/drive/folders/1AdV-off0A9TjL8PSUmQpnBmHAztopG3F?usp=sharing
 
 ## 2. Dữ liệu
 
@@ -579,8 +580,8 @@ python run.py --input <thư mục ảnh 3m> --output <thư mục kết quả>
 ```
 
 - Input: mọi file `*.tif` trong `--input`, ảnh PlanetScope 4 band UInt16. Chương trình dừng nếu file không đúng định dạng này.
-- Mỗi `<stem>.tif` cho ra `<output>/<stem>_sr.tif` (EPSG:32649) và `<output>/native/<stem>_sr_native.tif` (CRS gốc).
-- Ảnh test (output 50383 × 20954 px) chạy khoảng 10 phút, chưa tính reproject, trên RTX 4060 Laptop 8 GB (bf16). Trên CPU vẫn chạy được (float32) nhưng chậm hơn nhiều, và giá trị pixel có thể khác bản nộp một lượng rất nhỏ.
+- Mỗi `<stem>.tif` cho ra `<output>/<stem>_sr.tif` (EPSG:32649) và `<output>/native/<stem>_sr_native.tif` (CRS gốc). Nếu input đã ở EPSG:32649, `<stem>_sr.tif` là bản chép của bản CRS gốc, không reproject.
+- Ảnh test (output 50383 × 20954 px) chạy khoảng 10 phút, chưa tính reproject, trên RTX 4060 Laptop 8 GB (bf16).
 - Ảnh SR của cảnh test đã chạy sẵn có trong file zip ở §11 để đối chiếu.
 
 ## 10. Train lại
@@ -633,11 +634,8 @@ python evaluate.py --folds F0330 --run-id bicubic_f0330                       # 
 python evaluate.py --weights weights/swinir-m_x6_v1_06-12.pth --lfa --reference bicubic_f0330   # SR' nộp
 ```
 
-Checkpoint khởi tạo: SwinIR `001_classicalSR_DF2K_s64w8_SwinIR-M_x3.pth` (sha256 `6eca3aee…09c7`).
-
 ## 11. Trọng số
 
 - File: `weights/swinir-m_x6_v1_06-12.pth`, là model F0330 sau 2500 iter. File lưu trọng số EMA (khoá `params_ema`), kèm tham số chuẩn hoá và g.
-- sha256: `67e640741c2f0cfba53aa4d2188451daf4a0fd3bf57e444d6b43606613855d9b`
 - Link tải weights: https://drive.google.com/drive/folders/1d1V3vyfhi6-ROC5U7z3yMro0T4a-FmHj?usp=drive_link
 - Ảnh SR của cảnh test (`outputs/test_sr/`, bản EPSG:32649 và `native/`, dạng zip, 2 × 1.9 GB nên không đưa vào repo): https://drive.google.com/drive/folders/1xpWJaJtutiztMtKsiKzkV9Zbb28OsVVZ?usp=sharing
