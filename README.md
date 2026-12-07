@@ -30,7 +30,7 @@ Ký hiệu dùng trong code và trong README:
 
 ## 3. Vấn đề dữ liệu và cách xử lý
 
-Bảng dưới đây tóm tắt các vấn đề. Cách kiểm, cách xử lý và lý do của từng vấn đề nằm ở mục được dẫn.
+Cách kiểm, cách xử lý và lý do của từng vấn đề nằm ở mục ghi trong cột cuối.
 
 | # | Vấn đề | Cách xử lý | Mục |
 |---|---|---|---|
@@ -121,7 +121,7 @@ Hình 2, mỗi hàng là LR · HR · HR có tô mã 2 / 3 / 4:
 **Lý do:**
 - Ở vùng thay đổi, HR không phải đáp án đúng cho LR. Ví dụ ở hàng 2, LR không có mây nên model không thể dựng lại đám mây của HR. Nếu giữ vùng này, loss phạt model vì không đoán được điều không có trong input, còn metric đo cả khác biệt thời gian chứ không chỉ chất lượng SR.
 - Mask được tạo trước và không phụ thuộc kết quả SR, nên không thể vô tình chọn vùng dễ cho model. Bicubic và SR dùng cùng mask nên Δ giữa hai phương pháp không bị lệch do khác tập pixel.
-- Mask chỉ dùng phép so LR–HR, không dùng model. Bản trước dùng fit tuyến tính theo khối 256 px; bản này đánh dấu gần hết đất thành ô chữ nhật (quan sát trên overlay) vì LR mờ hơn HR. Vì vậy HR được làm mờ cho bằng LR trước khi so (bước 1).
+- HR được làm mờ cho bằng LR trước khi so (bước 1), vì LR mờ hơn HR. Bản mask trước so trực tiếp bằng fit tuyến tính theo khối 256 px và đánh dấu gần hết đất thành các ô chữ nhật (quan sát trên overlay).
 - Phép so cho phép lệch 1 px LR, vì mép bồn dầu và mái nhà cao bị xô lệch giữa hai góc chụp; tàu và mây vẫn bị mask (hình 2).
 
 **Giới hạn:**
@@ -181,7 +181,7 @@ Trên nước, 91.7 % patch chạm mép. Mặt nước gần như không có k�
 - **Loss chịu lệch ±3 px HR:** sau khi dịch chung, 45.7 % patch đất còn lệch dư 1–3 px HR (hình 4). Với L1 thường, model bị phạt dù tạo đúng chi tiết chỉ lệch 1–2 px, và ảnh mờ được lợi hơn ảnh sắc. Ưu tiên (0, 0) giữ cho loss không chọn độ dịch xa khi các độ dịch cho loss gần bằng nhau, ví dụ trên vùng phẳng.
 
 **Giới hạn:**
-- 23.1 % patch đất lệch dư 4–5 px HR và 29.5 % chạm mép ±6; các lệch này vượt khoảng ±3 của loss. Đây là một phần chỗ SR còn thua trên đất (§6.2).
+- 23.1 % patch đất lệch dư 4–5 px HR và 29.5 % chạm mép ±6; các lệch này vượt khoảng ±3 của loss. Các lệch này có thể góp phần vào chỗ SR còn thua trên đất (§6.2), nhưng phần đóng góp chưa được đo.
 - Lệch đo lại sau mask không phải phép kiểm độc lập, vì mask được dựng từ chính phép so LR–HR.
 - Ước lượng lệch theo patch không dùng được để minh hoạ bằng ảnh. Cả hai lần chọn patch đất lệch nhiều nhất đều cho ước lượng không trùng khớp rõ khi xem biên HR chồng lên LR.
 
@@ -234,13 +234,13 @@ Bảng sau so độ sáng trước và sau khi đổi target: trung vị trên c
 
 ![](outputs/data_issues/7_old_fit_1002.png)
 
-Hình 6: patch đất 1002 bị cờ có tỉ số độ sáng trung bình cao nhất. Ba panel dùng cùng một stretch, lấy từ LR. Trên patch này, tỉ số HR_t/LR theo band là:
+Hình 6: patch đất bất thường của 1002 có tỉ số độ sáng trung bình cao nhất. Ba panel dùng cùng một stretch, lấy từ LR. Trên patch này, tỉ số HR_t/LR theo band là:
 - 3.26–5.85 với fit đầu;
 - 1.12–1.70 với fit lại.
 
 **Giới hạn:**
 - Sau khi fit lại, target vẫn tăng tương phản nhẹ: trên đất HR_t sáng hơn bicubic, tới 1.40 lần (1002 band 1); trên nước tối hơn, thấp nhất 0.775 lần (1002 band 3).
-- Trên cảnh 0727 band 4, đám điểm đất nằm trên đường fit (quan sát bằng mắt trên hình 5).
+- Trên cảnh 0727 band 4, đám điểm đất nằm phía trên đường fit (quan sát bằng mắt trên hình 5).
 - PSNR-bc không bị ảnh hưởng, vì HR_t là biến đổi tuyến tính của HR.
 
 ### 3.5 HR band 4 bằng giá trị sàn 1
@@ -326,7 +326,7 @@ Các bước chạy theo thứ tự sau. Lý do của từng bước nằm ở �
    - Patch được giữ khi có ≥ 50 % pixel mask mã 0.
    - Mỗi patch được gán một lớp theo tỉ lệ nước trên bản đồ vùng: "nước" khi > 90 %, "đất" khi < 10 %, còn lại là "hỗn hợp".
 6. **Chia lượt kiểm định:**
-   - Mỗi lượt chia giữ lại một cảnh làm kiểm định. Thống kê chuẩn hoá chỉ tính trên các cảnh train của lượt đó. Input và target được chuẩn hoá thành x / s_b − μ_b, với s_b là phân vị 99.5 của pixel LR dùng được.
+   - Mỗi lượt chia giữ lại một cảnh làm kiểm định. Thống kê chuẩn hoá chỉ tính trên các cảnh train của lượt đó. Input và target được chuẩn hoá thành x / s_b − μ_b, với s_b là phân vị 99.5 của pixel LR dùng được và μ_b là trung bình của x / s_b trên cùng các pixel đó.
    - Mỗi lớp nhận 1/3 tổng trọng số lấy mẫu. Ở lượt chia F0330, 11 469 patch train gồm 5569 patch nước, 3413 patch đất và 2487 patch hỗn hợp. Nếu lấy mẫu đều, patch nước sẽ chiếm 49 % số lần lấy.
 7. **Cắt khối kiểm định cố định:** 16 khối 256 × 256 px LR của cảnh kiểm định, chỉ dùng để theo dõi trong lúc train.
 
@@ -395,7 +395,9 @@ Màu trong sơ đồ: xám là lớp lấy nguyên từ checkpoint và đóng b�
 
 Số tham số được train là 156 680: `conv_first` 6660, conv ×2 mới 147 712, `conv_last` 2308. Các lớp còn lại giữ nguyên trọng số của checkpoint.
 
-### 4.3 Train (công thức của model nộp)
+### 4.3 Train
+
+Model nộp được train như sau.
 
 - **Số bước và batch:**
   - Train 2500 bước cập nhật trọng số; mỗi bước dùng 8 patch.
@@ -425,13 +427,28 @@ Số tham số được train là 156 680: `conv_first` 6660, conv ×2 mới 147
    - Làm tròn, clip về [1, 65535], đặt nodata = 0 ở pixel nodata của LR.
    - Ghi bản CRS gốc trước, rồi reproject sang EPSG:32649 (§3.1).
 
-## 5. Cách đánh giá
+## 5. Metrics và cách đánh giá
 
-- Metric tính trên toàn cảnh 0330, chỉ ở pixel có mask mã 0, HR hợp lệ và SR hợp lệ: 115 485 083 pixel. Mọi phương pháp dùng cùng một mask.
+**Metric chính: PSNR-bc, lấy trung bình 4 band.** Ngưỡng "SR > bicubic" và mọi so sánh giữa các biến thể ở §6.3 chỉ dựa trên metric này. SSIM, cPSNR và PSNR thô ở §6.1 là metric phụ: chỉ để tham khảo, không dùng cho ngưỡng. SSIM được tính trên output đã hiệu chỉnh độ sáng (cùng a, b như PSNR-bc).
+
+**Vùng chấm:**
+- Toàn cảnh 0330, chỉ ở pixel có mask mã 0, HR hợp lệ và SR hợp lệ: 115 485 083 pixel. Mọi phương pháp dùng cùng một mask.
 - HR được dịch theo độ dịch chung của cảnh (+D px HR). Giá trị tính trên DN sau g (identity).
-- PSNR-bc: với từng phương pháp, fit y ≈ a·x + b theo band trên toàn cảnh rồi tính PSNR. Metric này đo chi tiết không gian, không đo độ sáng tuyệt đối. Biên độ R_b của PSNR là phân vị 99.9 của HR trên 3 cảnh train: 5458 / 6145 / 6727 / 7073.
-- Ngưỡng "SR > bicubic": Δ PSNR-bc (trung bình 4 band) ≥ 0.1 dB và cận dưới CI 95 % > 0. Δ dương nghĩa là SR cao hơn bicubic. CI tính bằng block bootstrap: cảnh được chia thành 89 khối 256 px LR, các khối được rút lại có hoàn lại 1000 lần.
-- Kiểm pipeline: chạy bicubic qua cùng đường xử lý của SR cho ra đúng metric của bicubic tính trực tiếp.
+
+**PSNR-bc** (PSNR sau hiệu chỉnh độ sáng):
+- Lý do dùng: LR và HR chụp bằng hai cảm biến khác nhau, nên độ sáng lệch nhau theo cảnh và theo band (§3.4). Từ LR, model không biết được độ lệch này. PSNR thô vẫn trừ điểm phần lệch đó, nên không cho biết model dựng chi tiết tốt hay kém.
+- Cách tính, cho từng band và từng phương pháp (bicubic, SR, SR'):
+  1. Fit HR ≈ a · output + b bằng bình phương tối thiểu, trên mọi pixel được chấm của cả cảnh.
+  2. MSE_bc là trung bình của (HR − a · output − b)².
+  3. PSNR-bc = 10 · log10(R_b² / MSE_bc). R_b là phân vị 99.9 của HR trên 3 cảnh train, lần lượt 5458 / 6145 / 6727 / 7073 DN cho 4 band.
+- Ý nghĩa:
+  - Phần sai còn lại sau khi bỏ hệ số nhân a và hằng số cộng b là sai về không gian: cạnh, chi tiết, vị trí. Một output chỉ lệch độ sáng tuyến tính so với HR vẫn có PSNR-bc như output đúng.
+  - Mỗi phương pháp được fit a, b riêng, nên lựa chọn g không ảnh hưởng tới kết quả.
+  - PSNR-bc cao khi output và HR tăng giảm cùng nhau theo từng pixel, tức hệ số tương quan ρ giữa hai ảnh cao.
+
+**Ngưỡng "SR > bicubic":** Δ PSNR-bc (trung bình 4 band) ≥ 0.1 dB và cận dưới CI 95 % > 0. Δ dương nghĩa là SR cao hơn bicubic. CI tính bằng block bootstrap: cảnh được chia thành 89 khối 256 px LR, các khối được rút lại có hoàn lại 1000 lần.
+
+**Kiểm pipeline:** chạy bicubic qua cùng đường xử lý của SR cho ra đúng metric của bicubic tính trực tiếp.
 
 ## 6. Kết quả
 
